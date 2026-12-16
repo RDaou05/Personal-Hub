@@ -1,0 +1,42 @@
+appId: local.dayline.desktop
+productName: Dayline
+asar: true
+npmRebuild: false
+files:
+  - desktop/main.cjs
+  - desktop/mac-update.cjs
+  - desktop/preload.cjs
+extraResources:
+  - from: .
+    to: hub
+    filter:
+      - server.mjs
+      - public/**/*
+      - cloud/desktop.mjs
+      - cloud/public.json
+      - cloud/verify.cjs
+      - desktop/bridge.mjs
+      - desktop/Overlay.ps1
+      - iPhone/Dayline/Assets.xcassets/Horizon.imageset/Horizon.svg
+      - iPhone/Dayline/Assets.xcassets/AppIcon.appiconset/Dayline.png
+icon: iPhone/Dayline/Assets.xcassets/AppIcon.appiconset/Dayline.png
+publish:
+  provider: github
+  owner: RDaou05
+  repo: Personal-Hub
+  releaseType: release
+mac:
+  category: public.app-category.productivity
+  minimumSystemVersion: 14.0.0
+  target: [zip, dmg]
+  extraResources:
+    - from: build/native
+      to: hub/native
+  extendInfo:
+    NSCalendarsFullAccessUsageDescription: Dayline reads your selected calendars when you choose Read calendars.
+win:
+  target: nsis
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true

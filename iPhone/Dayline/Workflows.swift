@@ -1,0 +1,322 @@
+import SwiftUI
+
+struct WorkCalendar: View {
+    @EnvironmentObject var store:Store
+    @State private var confirm = false
+    var body:some View {
+        Form {
+            Section("Share from work") {
+                Label("Teams & Outlook",systemImage:"calendar.badge.plus").font(.headline)
+                Text("Share your work calendar with your personal email in Outlook, using the sharing options your employer allows. Accept the invitation in your personal mailbox.")
+                Text("Check that the shared calendar appears in Apple Calendar on this device. If the invitation includes a private ICS subscription link, you can use Calendars → Add Calendar → Add Subscription Calendar in Apple Calendar. Keep that link private.")
+                Text("A file import is a snapshot. Subscriptions can lag behind changes. Dayline sees only the details your organization shares.")
+                    .foregroundStyle(.secondary)
+            }.font(.subheadline)
+            Section {
+                LabeledContent("Calendar access",value:store.calendarStatus)
+                if store.device.calendars {
+                    Picker("Work calendar",selection:Binding(get:{store.work?.id ?? ""},set:{ id in
+                        store.change { $0.workCalendar = id.isEmpty ? nil:id }
+                    })) {
+                        Text("Select a calendar").tag("")
+                        ForEach(store.sources) { source in
+                            Text(source.label).tag(source.id)
+                        }
+                    }.pickerStyle(.navigationLink)
+                    if store.device.workCalendar != nil && store.work == nil {
+                        Text("Your previous selection is unavailable. Select it again once it appears in Apple Calendar.").foregroundStyle(Color.apricot)
+                    }
+                    if let work = store.work {
+                        let count = Set(store.events.filter { $0.calendarID == work.id }.compactMap(\.eventKey)).count
+                        LabeledContent("Work events in range",value:"\(count)")
+                    }
+                    Button("Refresh events") { store.refreshCalendars() }
+                    Button("Stop reading and clear events",role:.destructive) { store.disableCalendars() }
+                } else {
+                    Button("Read iPhone calendars") { confirm = true }
+                }
+            } footer: {
+                Text("Your selection targets Work workflows. Use Work only in Calendar to check your selection. Dayline only reads. Open the app to refresh events and reschedule alerts after changes.")
+            }
+            NavigationLink("Configure workflows") { Workflows() }
+        }.navigationTitle("Work calendar").navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("iOS requires full calendar access. Dayline reads all event calendars and never writes to them.",isPresented:$confirm,titleVisibility:.visible) {
+            Button("Continue") { Task { await store.enableCalendars() } }
+        }
+    }
+}
+
+struct Workflows:View {
+    @EnvironmentObject private var store:Store
+    @Environment(\.openURL) private var openURL
+    @State private var editing:Routine?
+    @State private var query = ""
+    @State private var tab = "My workflows"
+    @State private var pending:Routine?
+    func launch(_ rule:Routine) {
+        guard rule.trigger == .manual && rule.enabled else { return }
+        if rule.action == .link {
+            guard let url=URL(string:rule.text),url.scheme=="https",url.host != nil,url.user==nil,url.password==nil else { return }
+            openURL(url)
+        } else if rule.action == .shortcut {
+            var url = URLComponents(string:"shortcuts://run-shortcut")
+            url?.queryItems = [URLQueryItem(name:"name",value:rule.text)]
+            if let link = url?.url { openURL(link) { ok in if !ok { store.report("Shortcuts could not open.") } } }
+        } else {
+            store.perform([Run(routine:rule,date:.now,key:"manual")])
+        }
+    }
+    var body:some View {
+        List {
+            Section {
+                NavigationLink { WorkCalendar() } label: {
+                    Label(store.work?.name ?? "Set up work calendar",systemImage:"calendar.badge.checkmark")
+                }
+                if store.device.alerts { LabeledContent("Notifications",value:store.notificationStatus) }
+                else {
+                    Button { Task { await store.enableAlerts() } } label: { Label("Enable notifications",systemImage:"bell") }
+                }
+            } footer: {
+                Text("Alerts work inside Dayline. Enable notifications to receive scheduled alerts outside the app. Device sync shares saved workflows. Permissions stay on this device.")
+            }
+            Picker("View",selection:$tab) {
+                ForEach(["My workflows","Templates","Upcoming"],id:\.self) { Text($0) }
+            }.pickerStyle(.segmented).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+            if tab == "Templates" {
+                let templates = Routine.templates.filter { query.isEmpty || ($0.name+" "+$0.description).localizedCaseInsensitiveContains(query) }
+                ForEach(["Calendar","Tasks & focus","Daily & weekly","On demand"],id:\.self) { category in
+                    let choices = templates.filter { $0.trigger.group == category }
+                    if !choices.isEmpty {
+                        Section(category) {
+                            ForEach(choices,id:\.name) { rule in
+                                Button { editing = rule } label: { WorkflowLabel(rule:rule,accessory:"plus") }
+                            }
+                        }
+                    }
+                }
+                if templates.isEmpty { Text("No matching templates") }
+            } else if tab == "Upcoming" {
+                Section("Next planned runs") {
+                    if store.planned.isEmpty { Text("No upcoming runs. Check your calendar source, schedule and filters.").foregroundStyle(.secondary) }
+                    ForEach(store.planned.prefix(30)) { run in
+                        VStack(alignment:.leading,spacing:5) {
+                            Text(run.routine.name).font(.headline)
+                            Text(run.date,format:.dateTime.weekday(.abbreviated).month().day().hour().minute())
+                                .foregroundStyle(Color.lime).font(.subheadline)
+                            Text(run.body).foregroundStyle(.secondary).font(.caption)
+                        }
+                    }
+                }
+            } else {
+                if store.routines.isEmpty {
+                    Section {
+                        Text("Build a routine").font(.title2.weight(.semibold))
+                        Text("Get a heads-up before meetings, plan a focus session or create a follow-up task. Choose a template to customize it before saving.")
+                            .foregroundStyle(.secondary)
+                        Button("Explore \(Routine.templates.count) templates") { tab = "Templates" }
+                    }
+                }
+                ForEach(store.routines.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }) { rule in
+                    HStack {
+                        Button { editing = rule } label: { WorkflowLabel(rule:rule) }.buttonStyle(.plain)
+                        if rule.trigger == .manual {
+                            Button { pending = rule } label: { Image(systemName:"play.fill").frame(width:40,height:44) }
+                                .buttonStyle(.borderless).disabled(!rule.enabled).accessibilityLabel("Run "+rule.name)
+                        } else {
+                            Toggle("Enabled",isOn:Binding(get:{rule.enabled},set:{ on in
+                                var copy = rule
+                                copy.enabled = on
+                                store.saveRoutine(copy)
+                            })).labelsHidden()
+                        }
+                    }
+                }
+                if !store.routines.isEmpty { Button("Browse templates") { tab = "Templates" } }
+            }
+        }
+        .refreshable { await store.refreshWorkspace() }
+        .navigationTitle("Workflows").searchable(text:$query,prompt:"Search workflows and templates")
+        .toolbar { Button("Create workflow",systemImage:"plus") { editing = Routine(name:"",trigger:.start,action:.notify) } }
+        .sheet(item:$editing) { rule in RoutineEditor(rule:rule) { query = ""; tab = "My workflows" } }
+        .confirmationDialog("Run \(pending?.name ?? "")?",isPresented:Binding(get:{pending != nil},set:{if !$0 { pending = nil }}),titleVisibility:.visible,presenting:pending) { rule in
+            Button(rule.action == .shortcut ? "Run shortcut “\(rule.text)”":rule.action == .link ? "Open "+rule.text:"Run now") { launch(rule) }
+        }
+    }
+}
+struct WorkflowLabel:View {
+    let rule:Routine
+    var accessory:String?
+    var body:some View {
+        HStack(spacing:12) {
+            Image(systemName:rule.action.icon).foregroundStyle(Color.lime).frame(width:23)
+            VStack(alignment:.leading,spacing:4) {
+                Text(rule.name).font(.body.weight(.medium)).foregroundStyle(.white)
+                Text(rule.description).font(.caption).foregroundStyle(Color.muted)
+            }
+            Spacer()
+            if let accessory { Image(systemName:accessory).font(.footnote) }
+        }.padding(.vertical,4).contentShape(Rectangle())
+    }
+}
+
+struct RoutineEditor:View {
+    @EnvironmentObject private var store:Store
+    @Environment(\.dismiss) var dismiss
+    @State var rule:Routine
+    var onSave:()->Void = {}
+    @State private var remove = false
+    @State private var hours = false
+    @State private var after = false
+    @State private var amount = ""
+    var existing:Bool { store.routines.contains { $0.id == rule.id } }
+    var value:Int? { Int(amount) }
+    var valid:Bool {
+        if rule.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { return false }
+        if rule.trigger != .manual && rule.days.isEmpty { return false }
+        if rule.trigger.timed && !(0...(hours ? 720:43200)).contains(value ?? -1) { return false }
+        if rule.trigger.event && rule.scope == "source" && rule.sourceID == nil { return false }
+        if rule.action == .link {
+            guard let url=URL(string:rule.text) else { return false }
+            return rule.trigger == .manual && url.scheme=="https" && url.host != nil && url.user==nil && url.password==nil
+        }
+        return rule.action != .shortcut || (!rule.text.isEmpty && rule.trigger == .manual)
+    }
+    var time:Binding<Date> { Binding(get:{Day.date(Day.key(),at:rule.clock) ?? .now},set:{rule.clock = Day.time($0)}) }
+    var prepared:Routine {
+        var copy = rule
+        if rule.trigger.timed && valid { copy.offset = (value ?? 0)*(hours ? 60:1)*(after ? 1 : -1) }
+        if !rule.trigger.event || copy.scope != "event" { copy.eventID = nil }
+        if !rule.trigger.event || copy.scope != "source" { copy.sourceID = nil }
+        if !rule.trigger.event { copy.scope = "all" }
+        return copy
+    }
+    @ViewBuilder var calendar:some View {
+        Picker("Calendar",selection:$rule.scope) {
+            if rule.eventID != nil { Text("This occurrence").tag("event") }
+            Text("Work calendar").tag("work")
+            Text("All calendars").tag("all")
+            Text("Choose device calendar").tag("source")
+            Text("Dayline only").tag("local")
+            ForEach(["Personal","Work","Health"],id:\.self) { Text("Dayline · "+$0) }
+        }
+        if rule.scope == "work" { Text(store.work?.label ?? "Waiting for work calendar setup.").foregroundStyle(.secondary) }
+        if rule.scope == "source" {
+            Picker("Source",selection:$rule.sourceID) {
+                Text("Choose").tag(String?.none)
+                ForEach(store.sources) { Text($0.label).tag(Optional($0.id)) }
+            }
+        }
+        Toggle("Include all-day events",isOn:$rule.allDay)
+        if rule.allDay { DatePicker("On first day",selection:time,displayedComponents:.hourAndMinute) }
+    }
+    @ViewBuilder var timing:some View {
+        if rule.trigger.timed {
+            HStack {
+                TextField("0",text:$amount).keyboardType(.numberPad).frame(minWidth:50).accessibilityLabel("Offset")
+                Picker("Unit",selection:$hours) {
+                    Text("Minutes").tag(false)
+                    Text("Hours").tag(true)
+                }.labelsHidden()
+                Picker("Direction",selection:$after) {
+                    Text("Before").tag(false)
+                    Text("After").tag(true)
+                }.labelsHidden()
+            }
+            ScrollView(.horizontal) {
+                HStack {
+                    ForEach([0,5,10,15,30,60,120,1440],id:\.self) { n in
+                        Button(n == 0 ? "On time":n < 60 ? "\(n)m":"\(n/60)h") {
+                            after = false
+                            hours = n >= 60
+                            amount = "\(hours ? n/60:n)"
+                        }.buttonStyle(.bordered)
+                    }
+                }
+            }.scrollIndicators(.hidden)
+            Text("Choose up to 30 days. Add another workflow for a second alert.").font(.footnote).foregroundStyle(.secondary)
+        }
+        if rule.trigger == .clock { DatePicker("Run at",selection:time,displayedComponents:.hourAndMinute) }
+        if rule.trigger != .manual {
+            HStack {
+                ForEach([2,3,4,5,6,7,1],id:\.self) { n in
+                    let on = rule.days.contains(n)
+                    Button {
+                        if on { rule.days.removeAll { $0 == n } } else { rule.days.append(n) }
+                    } label: {
+                        Text(Day.calendar.veryShortWeekdaySymbols[n-1]).font(.subheadline.weight(.medium))
+                            .frame(maxWidth:.infinity,minHeight:38).background(on ? Color.lime:Color.card,in:Circle()).foregroundStyle(on ? Color.ink:Color.muted)
+                    }.buttonStyle(.plain).accessibilityLabel(Day.calendar.weekdaySymbols[n-1]).accessibilityAddTraits(on ? .isSelected:[])
+                }
+            }
+        }
+    }
+    var body:some View {
+        NavigationStack {
+            Form {
+                Section("Workflow") {
+                    TextField("Name",text:$rule.name)
+                    Toggle("Enabled",isOn:$rule.enabled)
+                    Picker("When",selection:$rule.trigger) {
+                        ForEach(Signal.allCases,id:\.self) { Text($0.rawValue) }
+                    }.onChange(of:rule.trigger) { _,new in
+                        if new == .focus && rule.action == .timer { rule.action = .notify }
+                        if new != .manual && [Effect.shortcut,.link].contains(rule.action) { rule.action = .notify; rule.text = "" }
+                    }
+                    if rule.trigger.event { calendar }
+                    if rule.trigger == .complete || rule.trigger == .task {
+                        Picker("Priority",selection:$rule.priority) { ForEach(["Any","High","Medium","Low"],id:\.self) { Text($0) } }
+                    }
+                    if rule.trigger.timed || rule.trigger == .complete {
+                        TextField("Title contains (optional)",text:$rule.keyword)
+                    }
+                }
+                if rule.trigger != .manual { Section("Timing") { timing } }
+                Section("Action") {
+                    Picker("Do",selection:$rule.action) {
+                        ForEach(Effect.allCases.filter { (rule.trigger == .manual || ![Effect.link,.shortcut].contains($0)) && (rule.trigger != .focus || $0 != .timer) },id:\.self) { Text($0.rawValue) }
+                    }
+                    if rule.action == .timer {
+                        Stepper("Focus for \(rule.minutes) min",value:$rule.minutes,in:1...180)
+                    } else {
+                        TextField(rule.action == .shortcut ? "Exact shortcut name":rule.action == .link ? "Public HTTPS address":"Message or content",text:$rule.text,axis:.vertical)
+                        if rule.trigger.timed || rule.trigger == .complete {
+                            Toggle("Include matching title",isOn:$rule.includeTitle)
+                        }
+                        if rule.action == .alarm && (rule.trigger.timed || rule.trigger == .clock) {
+                            Stepper("\(rule.repeats) sounds, 1 minute apart",value:$rule.repeats,in:1...5)
+                        }
+                        if rule.action == .notify { Toggle("Sound",isOn:$rule.sound) }
+                    }
+                }
+                Section {
+                    if valid && rule.enabled, let next = store.preview([prepared]).first {
+                        LabeledContent("Next run",value:next.date.formatted(date:.abbreviated,time:.shortened))
+                    } else if !rule.enabled {
+                        Text("Paused").foregroundStyle(.secondary)
+                    } else if rule.trigger != .manual && rule.trigger != .complete {
+                        Text("No upcoming match. Examples never run.").foregroundStyle(.secondary)
+                    }
+                    if rule.action.alert {
+                        Text("Background delivery needs notifications enabled. Alarms use standard iOS sounds and can be silenced by Focus or Silent mode.").font(.footnote)
+                    } else if rule.action != .shortcut {
+                        Text("Dayline needs to be open for this action. Created tasks and notes are saved locally and can appear in exports.").font(.footnote)
+                    }
+                }
+                if existing { Button("Delete workflow",role:.destructive) { remove = true } }
+            }.navigationTitle(existing ? "Edit workflow":"New workflow").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement:.confirmationAction) { Button("Save") { store.saveRoutine(prepared);onSave();dismiss() }.disabled(!valid) }
+            }
+            .onAppear {
+                guard amount.isEmpty else { return }
+                after = rule.offset > 0
+                hours = rule.offset != 0 && rule.offset % 60 == 0
+                amount = "\(abs(rule.offset)/(hours ? 60:1))"
+            }
+            .confirmationDialog("Delete this workflow?",isPresented:$remove,titleVisibility:.visible) {
+                Button("Delete",role:.destructive) { store.change { $0.routines?.removeAll { $0.id == rule.id } };dismiss() }
+            }
+        }
+    }
+}

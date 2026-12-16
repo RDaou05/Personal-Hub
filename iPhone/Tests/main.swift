@@ -1,0 +1,146 @@
+import Foundation
+
+var count = 0
+func check(_ condition:Bool,_ description:String) {
+    if !condition { fatalError("FAIL: "+description) }
+    count += 1
+    print("PASS: "+description)
+}
+let file = try Data(contentsOf: URL(fileURLWithPath:CommandLine.arguments[1]))
+let input = try Workspace.read(file)
+check(input.items.count == 8 && !input.items.contains { $0.sample == true || $0.source != nil }, "browser transfer excludes samples and external events")
+let now = Day.date("2026-12-15",at:"12:00")!
+var phone = Workspace.examples(now:now).merging(input,now:now)
+check(phone.name == "Test" && phone.preferences.compact && phone.preferences.hidden == [4] && !phone.preferences.motion, "first import copies profile and preferences")
+check(phone.list(.note).first?.body == "First\nCafé ☕️" && phone.list(.note).first?.pinned == true, "notes and pins survive transfer")
+check(phone.list(.event).first?.end == "12:00", "event times decode")
+let manual = phone.list(.goal)[0]
+let linked = phone.list(.goal)[1]
+check(manual.progress(in:phone.items) == (5,12), "desktop numeric strings")
+check(linked.progress(in:phone.items) == (1,2), "linked goal progress")
+var task = phone.list(.reminder)[0]
+task.done = true
+phone.put(task)
+check(linked.progress(in:phone.items) == (2,2), "completion updates a linked goal")
+let merged = phone.merging(input,now:now)
+check(merged.items.count == 8 && merged.list(.reminder)[0].complete, "repeat import keeps phone changes")
+let restored = try Workspace.read(JSONEncoder().encode(merged))
+check(restored.items == merged.items, "round-trip persistence")
+phone.remove(linked)
+check(phone.list(.reminder).allSatisfy { $0.goal == nil },"goal removal preserves tasks and clears links")
+var invalid = input
+invalid.items.append(input.items[0])
+check((try? Workspace.read(JSONEncoder().encode(invalid))) == nil,"reject duplicate IDs")
+invalid = input
+invalid.items[0].date = "2026-02-30"
+check((try? Workspace.read(JSONEncoder().encode(invalid))) == nil,"reject invalid dates")
+check(!phone.list(.alarm)[1].enabled,"expired one-time alarms stay off")
+let friday = Day.date("2026-03-06",at:"10:00")!
+let monday = phone.list(.alarm)[0].nextAlarm(after:friday)!
+check(Day.key(monday) == "2026-03-09" && Day.time(monday) == "07:30","weekday scheduling across DST")
+let week = Day.week(Day.date("2027-01-03")!)
+check(Day.key(week[0]) == "2026-12-28" && Day.key(week[6]) == "2027-01-03","week navigation across years")
+var timer = Focus()
+timer.toggle(now:now)
+check(timer.display(now.addingTimeInterval(61)) == "23:59","elapsed focus time")
+timer.toggle(now:now.addingTimeInterval(61))
+check(timer.display(now.addingTimeInterval(80)) == "23:59","pause")
+timer.toggle(now:now.addingTimeInterval(90))
+check(timer.display(now.addingTimeInterval(95)) == "23:54","resume")
+var reminder = Item(kind:.reminder,title:"Pickup",date:"2026-12-16",time:"14:45")
+reminder.prepare(now:now)
+let requests = AlertPlan.make(phone.items+[reminder],timer:timer,now:now)
+check(requests.count == 7 && Set(requests.map(\.id)).count == 7, "unique weekday, focus and reminder notifications")
+check(requests.compactMap { $0.components.weekday } == [2,3,4,5,6],"weekends excluded")
+timer.reset(45)
+check(!timer.running && timer.display(now) == "45:00","duration reset")
+check(AlertPlan.make(Workspace.examples(now:now).items,timer:timer,now:now).isEmpty,"examples do not alert")
+
+let start = Day.date("2026-12-16",at:"10:30")!
+let shared = Item(id:"copy1",kind:.event,title:"Private review",date:"2026-12-16",time:"10:30",end:"11:00",
+                  source:"Work",calendarID:"work-id",eventKey:"occ1",starts:start.milliseconds,ends:start.addingTimeInterval(1800).milliseconds)
+func plan(_ rules:[Routine],_ items:[Item] = [shared],work:String? = "work-id",after:Date = now) -> [Run] {
+    RoutinePlan.make(rules,items:items,work:work,timer:Focus(),now:after)
+}
+var head = Routine.templates[0]
+let alarm = Routine.templates[1]
+check(Routine.templates.count == 30,"template catalog")
+check(plan([head],work:nil).isEmpty && plan([head],work:"other").isEmpty,"no implicit work calendar")
+check(plan([head])[0].date == start.addingTimeInterval(-900),"work meeting lead time")
+check(!plan([head])[0].notification.title.contains("Private"),"titles excluded by default")
+head.includeTitle = true
+head.keyword = "REVIEW"
+check(plan([head])[0].notification.title.contains("Private review"),"matching and title opt-in")
+let events = plan([head,alarm])
+check(events.count == 4 && Set(events.map(\.id)).count == 4,"stacked rules and repeated alarm identifiers")
+check(events.map(\.date) == [-15,-2,-1,0].map { start.addingTimeInterval(Double($0)*60) },"alarm spacing")
+var moved = shared
+moved.starts = start.addingTimeInterval(3600).milliseconds
+check(plan([head],[moved])[0].id == events[0].id && plan([head],[moved])[0].date == start.addingTimeInterval(2700),"rescheduled event replaces notification")
+check(plan([head],[]).isEmpty && plan([head],after:start).isEmpty,"cancelled or past event suppressed")
+var another = shared
+another.id = "copy2"
+check(plan([head],[shared,another]).count == 1,"multi-day segments deduplicated")
+another.eventKey = "occ2"
+check(plan([head],[shared,another]).count == 2,"recurring meetings retain separate triggers")
+let one = Routine.event(shared)
+check(plan([one],[shared,another]).count == 1,"this occurrence only")
+var allDay = shared
+allDay.time = nil
+check(plan([head],[allDay]).isEmpty,"all-day events excluded by default")
+head.allDay = true
+check(Day.time(plan([head],[allDay])[0].date) == "08:45","all-day custom anchor")
+head.days = [2]
+check(plan([head]).isEmpty,"weekday filters")
+let clock = Routine(name:"Routine",trigger:.clock,action:.notify,clock:"08:15",days:[2,3,4,5,6])
+check(plan([clock],after:friday)[0].date == Day.date("2026-03-09",at:"08:15"),"weekday clock across DST")
+var taskRule = Routine(name:"Deadline",trigger:.task,action:.notify,offset:-120,priority:"High")
+reminder.priority = "High"
+check(Day.time(plan([taskRule],[reminder])[0].date) == "12:45","two-hour task warning")
+reminder.done = true
+check(plan([taskRule],[reminder]).isEmpty,"completed task drops warning")
+let restoredRules = try JSONDecoder().decode([Routine].self,from:JSONEncoder().encode([head,alarm,one]))
+check(restoredRules == [head,alarm,one],"workflow settings survive relaunch")
+check(Workspace(items:[shared]).personal.items.isEmpty,"no calendar metadata in backups")
+head = events[0].routine
+let atTick = events[0].date.addingTimeInterval(0.4)
+let waiting = RoutinePlan.make([head,alarm],items:[shared],work:"work-id",timer:Focus(),now:atTick,pending:events)
+check(waiting.first?.date == events[0].date,"calendar refresh before tick keeps a due alert")
+check(RoutinePlan.make([head,alarm],items:[],work:"work-id",timer:Focus(),now:atTick,pending:events).isEmpty,"cancelled event drops even a pending alert")
+check(RoutinePlan.make([head,alarm],items:[shared],work:"work-id",timer:Focus(),now:atTick,pending:Array(events.dropFirst())).count == 3,"consumed alert stays consumed")
+
+let wire=try JSONDecoder().decode([String:String].self,from:Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[2])))
+let blank=DeviceState(workspace:Workspace())
+let synced=try SyncRecords.receive(wire,before:SyncRecords.encode(blank),revision:7,api:"demo",current:blank)
+check(synced.workspace.items.count==5 && synced.routines?.count==30,"desktop items and every workflow template arrive together")
+check(synced.workspace.list(.goal)[0].value==2 && synced.workspace.list(.alarm)[0].recurrence=="Daily","numeric goals and alarm repeat settings")
+check(synced.workCalendar==String(repeating:"a",count:64) && synced.workOnly==true && synced.calendarMode=="Agenda","portable calendar preferences")
+check(!synced.alerts && !synced.calendars && !wire.values.joined().contains("Not in sync"),"permissions, examples and imported events stay local")
+check(synced.routines?.first(where:{$0.name=="Weekly review"})?.days==[6],"Friday retains its weekday across platforms")
+check(synced.timer.end?.milliseconds==1800000000000 && synced.workspace.preferences.compact,"focus and layout sync")
+check(synced.workspace.name=="Test" && synced.noteMode=="List" && synced.taskOrder=="Priority" && synced.shortcut=="Mod+Shift+K","profile and desktop settings arrive together")
+let encoded=try SyncRecords.encode(synced)
+let clean=SyncRecords.request(encoded,cursor:synced.cursor!)
+check(clean.changes.isEmpty,"sync does not echo received changes")
+var editing=synced
+editing.workspace.items.removeAll{$0.id=="t1"}
+editing.workspace.put(Item(id:"n1",kind:.note,title:"Typing",date:"2026-12-16"))
+let raced=try SyncRecords.receive(wire,before:encoded,revision:8,api:"demo",current:editing)
+let retry=try SyncRecords.request(SyncRecords.encode(raced),cursor:raced.cursor!)
+check(retry.changes.count==2 && retry.changes["i:t1"]=="null" && retry.changes["i:n1"]!.contains("Typing"),"in-flight edits and deletes remain queued")
+let offline=try JSONDecoder().decode(DeviceState.self,from:JSONEncoder().encode(raced))
+let resumed=try SyncRecords.request(SyncRecords.encode(offline),cursor:offline.cursor!)
+check(retry.changes==resumed.changes,"offline changes survive relaunch")
+let oldState=try JSONDecoder().decode(DeviceState.self,from:JSONEncoder().encode(blank))
+check(oldState.cloudActive==nil && oldState.cursor==nil,"existing local workspaces remain unpaired")
+let ask=DaylineRequest.fallback
+check(ask("Block off Friday at 2 PM for a half hour to plan the trip")?.number==30,"flexible event duration")
+check(ask("give me 20 minutes to focus")?.number==20,"freeform focus")
+check(ask("Remind me in 20 minutes to call Mom")?.title=="call Mom","relative reminder title")
+check(ask("Remind me in 20 minutes to call Mom")?.start != nil,"relative reminder time")
+check(ask("Schedule lunch tomorrow at noon for 45 minutes")?.number==45,"noon event")
+check(ask("log 3 for my reading goal")?.action == .addProgress,"goal increment")
+check(ask("set the target of my steps goal to 50")?.title=="steps","change goal target")
+check(ask("jot down call Sam tomorrow")?.title=="call Sam tomorrow","note preserves date")
+check(ask("don't schedule lunch tomorrow")==nil,"reject negative request")
+print("\(count) phone model checks passed")

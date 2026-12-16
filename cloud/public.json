@@ -1,0 +1,11 @@
+{
+  "api": "694u37xocg",
+  "stream": "1bcofmhm5e",
+  "pool": "us-east-1_doTaCiZK2",
+  "client": "4t4l2jdvmeg8uenjnkld4g59ef",
+  "domain": "dayline-hub-6c4146e7.auth.us-east-1.amazoncognito.com",
+  "providers": [
+    "Google",
+    "SignInWithApple"
+  ]
+}
