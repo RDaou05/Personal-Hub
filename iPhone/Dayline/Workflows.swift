@@ -282,7 +282,14 @@ struct RoutineEditor:View {
         return copy
     }
     private var calendarChoices:[CalendarChoice] {
-        var options=store.sources
+        var options=[CalendarChoice]()
+        if let work=store.work {
+            options.append(CalendarChoice(id:work.id,name:"Work · All statuses",provider:"Local"))
+        }
+        for status in WorkStatus.allCases {
+            options.append(CalendarChoice(id:status.scope,name:"Work · "+status.label,provider:"Local"))
+        }
+        options += store.sources.filter{$0.id != store.work?.id}
         options.append(CalendarChoice(id:"local",name:"Dayline · All categories",provider:"Local"))
         for category in ["Personal","Work","Health"] {
             options.append(CalendarChoice(id:"local:"+category,name:"Dayline · "+category,provider:"Local"))
@@ -291,6 +298,17 @@ struct RoutineEditor:View {
             options.append(CalendarChoice(id:id,name:"Unavailable calendar",provider:String(id.prefix(6))))
         }
         return options
+    }
+    private func selectCalendar(_ id:String,on:Bool) {
+        var ids=rule.calendarIDs.filter{$0 != id}
+        if on {
+            if id==store.work?.id {ids.removeAll{$0.hasPrefix("work.")}}
+            if id.hasPrefix("work.") {ids.removeAll{$0==store.work?.id}}
+            if id=="local" {ids.removeAll{$0.hasPrefix("local:")}}
+            if id.hasPrefix("local:") {ids.removeAll{$0=="local"}}
+            ids.append(id)
+        }
+        rule.sourceIDs=ids
     }
     @ViewBuilder var calendar:some View {
         Picker("Calendar",selection:$rule.scope) {
@@ -306,24 +324,26 @@ struct RoutineEditor:View {
         if rule.scope != "source" {
             Button("Choose multiple calendars",systemImage:"calendar.badge.plus") {
                 if rule.calendarIDs.isEmpty {
-                    if rule.scope=="work" || rule.workStatus != nil {rule.sourceIDs=[store.work?.id].compactMap{$0}}
+                    if rule.workStatus != nil {rule.sourceIDs=[rule.scope]}
+                    else if rule.scope=="work" {rule.sourceIDs=[store.work?.id].compactMap{$0}}
                     else if rule.scope=="local" {rule.sourceIDs=["local"]}
                     else if ["Personal","Work","Health"].contains(rule.scope) {rule.sourceIDs=["local:"+rule.scope]}
                 }
                 rule.scope="source"
             }
-            if rule.workStatus != nil || rule.scope=="event" {
+            if rule.scope=="event" {
                 Text("Switching to multiple calendars replaces this filter.").font(.footnote).foregroundStyle(.secondary)
             }
         } else {
             if !rule.calendarIDs.isEmpty {
                 Text("\(rule.calendarIDs.count) selected · Match any calendar below").font(.footnote).foregroundStyle(.secondary)
             }
+            Text(store.work?.label ?? "Select your work calendar in Settings to activate status filters.").font(.footnote).foregroundStyle(.secondary)
             ForEach(calendarChoices) { source in
                 Toggle(source.provider=="Local" ? source.name:source.label,isOn:Binding(get:{
                     rule.calendarIDs.contains(source.id)
                 },set:{ on in
-                    rule.sourceIDs=on ? rule.calendarIDs+[source.id]:rule.calendarIDs.filter{$0 != source.id}
+                    selectCalendar(source.id,on:on)
                 }))
             }
             if store.sources.isEmpty {Text("Add external calendars in Calendar sync & work calendar.").font(.footnote).foregroundStyle(.secondary)}
@@ -475,7 +495,7 @@ struct WorkPreferences:View {
                     ColorPicker(selection:tint(status),supportsOpacity:false) {
                         Label(status.label,systemImage:status.glyph)
                     }
-                    ForEach(store.routines.filter{$0.scope==status.scope && $0.action == .alarm && $0.trigger.event}) { rule in
+                    ForEach(store.routines.filter{($0.scope==status.scope || ($0.scope=="source" && $0.calendarIDs.contains(status.scope))) && $0.action == .alarm && $0.trigger.event}) { rule in
                         Button { editing=rule } label:{
                             VStack(alignment:.leading){
                                 Text(rule.name)

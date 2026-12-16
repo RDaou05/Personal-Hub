@@ -230,6 +230,19 @@ check(plan([multi]).map(\.sequence)==[0,1,0,1,2],"overlap gives priority to next
 multi.days=[]
 check(plan([multi]).isEmpty,"clearing weekdays prevents all runs")
 routed.routines=[multi]
+var combined=busyRules[0]
+combined.scope="source"
+combined.sourceID="work.busy"
+combined.sourceIDs=["work.busy","work.tentative","social"]
+check(plan([combined],[workBlock]).count==1,"tentative matches combined work statuses")
+var block=workBlock
+block.availability="free"
+check(plan([combined],[block]).isEmpty,"unselected work status is excluded")
+block.calendarID="social"
+check(plan([combined],[block]).count==1,"other selected calendars are independent of work status")
+block.calendarID="unselected"
+block.availability="busy"
+check(plan([combined],[block]).isEmpty,"work status is scoped to work calendar")
 let syncedIntervals=try SyncRecords.decode(SyncRecords.encode(routed),into:routed)
 check(syncedIntervals.routines==[multi],"sync preserves calendar list, zero days, intervals and sound volume")
 print("\(count) phone model checks passed")

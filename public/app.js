@@ -1194,7 +1194,7 @@ function editRule(rule){
     $('clock-label').textContent=evt?'First day reference time for all-day events · intervals apply to this time':'Run time'
     const sourceIDs=flags.source?[...form.querySelectorAll('[name=sourceID]:checked')].map(el=>el.value):[]
     $('calendar-count').textContent=sourceIDs.length?sourceIDs.length+' selected · Match any calendar below':'Select one or more calendars'
-    $('choose-calendars').textContent=workScope(f.scope.value)||f.scope.value==='event'?'Switch to multiple calendars (replaces this filter)':'+ Choose multiple calendars'
+    $('choose-calendars').textContent=f.scope.value==='event'?'Switch to multiple calendars (replaces this filter)':'+ Choose multiple calendars'
     const offsets=[]
     for(const row of form.querySelectorAll('.lead')){
       const amount=row.querySelector('[name=amount]'),unit=Number(row.querySelector('[name=unit]').value)
@@ -1216,9 +1216,16 @@ function editRule(rule){
   }
   form.addEventListener('click',e=>{
     const list=form.querySelector('.interval-list')
+    if(e.target.name==='sourceID'&&e.target.checked){
+      const id=e.target.value,work=state.automation.work
+      for(const el of form.querySelectorAll('[name=sourceID]:checked')){
+        if((workScope(id)&&el.value===work)||(id===work&&workScope(el.value))||
+           (id==='local'&&el.value.startsWith('local:'))||(id.startsWith('local:')&&el.value==='local'))el.checked=false
+      }
+    }
     if(e.target.id==='choose-calendars'){
       const scope=f.scope.value
-      const initial=scope==='work'||workScope(scope)?state.automation.work:scope==='local'?'local':'local:'+scope
+      const initial=workScope(scope)?scope:scope==='work'?state.automation.work:scope==='local'?'local':'local:'+scope
       const choices=[...form.querySelectorAll('[name=sourceID]')]
       if(!choices.some(el=>el.checked))for(const el of choices)el.checked=el.value===initial
       f.scope.value='source'

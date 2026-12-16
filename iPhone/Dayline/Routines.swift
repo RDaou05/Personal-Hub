@@ -128,6 +128,10 @@ struct Routine:Identifiable,Codable,Equatable {
             case "work": return work != nil && x.calendarID == work
             case "source":
                 if x.source == nil {return calendarIDs.contains("local") || calendarIDs.contains("local:"+(x.category ?? ""))}
+                if let work, x.calendarID==work, WorkStatus.allCases.contains(where:{calendarIDs.contains($0.scope)}) {
+                    guard let status=WorkStatus.resolve(x,work:work) else { return false }
+                    return calendarIDs.contains(status.scope)
+                }
                 return calendarIDs.contains(x.calendarID ?? "")
             case "event": return eventID == (x.eventKey ?? x.id)
             case "local": return x.source == nil

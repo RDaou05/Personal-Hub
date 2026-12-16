@@ -127,3 +127,16 @@ test('one workflow matches several calendars with independent intervals and can 
   assert.deepEqual(overlap.map(x=>JSON.parse(x.key)[2]),[0,1,0,1,2])
   assert.equal(new Set(overlap.map(x=>x.due)).size,5)
 })
+
+test('combined Work statuses match only the configured work calendar alongside full calendar selections',()=>{
+  const rule={...base,scope:'source',sourceID:'work.busy',sourceIDs:['work.busy','work.tentative','social']}
+  const block={...meeting,title:'Busy',availability:'tentative'}
+  assert.equal(make([rule],[block]).length,1)
+  assert.equal(make([rule],[{...block,availability:'busy'}]).length,1)
+  assert.equal(make([rule],[{...block,availability:'free'}]).length,0)
+  assert.equal(make([rule],[block],'changed').length,0)
+  assert.equal(make([rule],[{...block,calendarID:'social',availability:'free'}]).length,1)
+  const html=workflowForm(rule,{sources:[{id:'work-id',name:'Meetings'}],automation:{work:'work-id',rules:[rule]}})
+  assert.match(html,/name="sourceID" value="work.busy" checked/)
+  assert.match(html,/name="sourceID" value="work.tentative" checked/)
+})

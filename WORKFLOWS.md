@@ -48,7 +48,7 @@ Create a local Dayline event starting five minutes from now. Save it, reopen it 
 
 The 30 templates are starting points. Selecting one opens a draft. It only runs after you save it enabled.
 
-- **Calendar** can match event start or end, a single occurrence, one or more calendars using **Choose multiple calendars** directly below Calendar, Work, all calendars or a local Dayline category. **Dayline · Work** refers to manually created local work events. **Work calendar** follows your shared calendar selection.
+- **Calendar** can match event start or end, a single occurrence, one or more calendars using **Choose multiple calendars** directly below Calendar, Work, all calendars or a local Dayline category. **Dayline · Work** refers to manually created local work events. **Work calendar** follows your shared calendar selection. Select **Work · Busy** and **Work · Tentative** together with other calendars. Selecting **Work · All statuses** clears individual status filters.
 - **Timing** supports whole minutes or hours up to 30 days before or after the event or task deadline. Zero means on time. Use **Add interval** for additional times. Clearing all seven days stops automatic runs. Weekday filters apply to the underlying date before the offset. All-day events are excluded unless enabled. For those, both start and end rules use the chosen time on the first day.
 - **Tasks and focus** can match a timed task deadline, a task completion or a focus session ending. Filter tasks by priority or title. A deadline workflow adds an alert to the task’s own timed reminder.
 - **Daily and weekly** routines run at a chosen local time on selected days. Try a morning focus session, a lunch alarm, a weekly review task or a journal note.

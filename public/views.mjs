@@ -489,7 +489,7 @@ function connections({sync,remote,sources=[],automation={},feeds={},publisher,cl
         <div class="preference"><h3>Colors &amp; alarms</h3>${button('resetWorkColors','Restore default colors','Reset colors','secondary mini')}</div>
         <p>Select a color to change every matching event. Use Add interval to set several alerts per event. Alarms use your selected work calendar.</p>
         ${Object.entries(availabilityTypes).map(([type,[name]])=>{
-          const alarms=(automation.rules||[]).filter(r=>r.scope==='work.'+type&&r.action==='alarm'&&calendarSignal(r.trigger))
+          const alarms=(automation.rules||[]).filter(r=>(r.scope==='work.'+type||(r.scope==='source'&&calendarIDs(r).includes('work.'+type)))&&r.action==='alarm'&&calendarSignal(r.trigger))
           const count=new Set(remote.filter(x=>workStatus(x,automation.work)===type).map(x=>x.eventKey||x.id)).size
           return `<div class="work-type">
             <div class="preference"><input type="color" data-work-color="${type}" aria-label="${name} color" value="${workHex(workColors,type)}">
@@ -597,7 +597,11 @@ export function workflowForm(r,state){
   const scope={work:'Work calendar',...Object.fromEntries(Object.entries(availabilityTypes).map(([id,[name]])=>['work.'+id,'Work · '+name])),all:'All calendars',source:'Selected calendars',local:'Dayline only',Personal:'Dayline · Personal',Work:'Dayline · Work',Health:'Dayline · Health'}
   if(r.eventID)scope.event='This occurrence'
   const selected=calendarIDs(r)
-  const sources=[...state.sources,{id:'local',name:'Dayline · All categories'},
+  const work=state.sources.find(c=>c.id===state.automation.work)
+  const sources=[
+    ...(work?[{id:work.id,name:'Work · All statuses'}]:[]),
+    ...Object.entries(availabilityTypes).map(([id,[name]])=>({id:'work.'+id,name:'Work · '+name})),
+    ...state.sources.filter(c=>c!==work),{id:'local',name:'Dayline · All categories'},
     ...['Personal','Work','Health'].map(name=>({id:'local:'+name,name:'Dayline · '+name}))]
   for(const id of selected)if(!sources.some(c=>c.id===id))sources.push({id,name:'Unavailable calendar · '+id.slice(0,6)})
   const active=state.automation.rules.some(x=>x.id===r.id)
@@ -608,6 +612,7 @@ export function workflowForm(r,state){
       <small data-part="work">${esc(state.sources.find(c=>c.id===state.automation.work)?.name||'Waiting for work calendar setup in Connections.')}</small>
       <button type="button" id="choose-calendars" class="secondary" data-part="chooseSources">+ Choose multiple calendars</button>
       <fieldset data-part="source" class="workflow-sources"><legend id="calendar-count">Select one or more calendars</legend>
+        <small>${esc(work?sourceLabel(work):'Choose your Work calendar in Connections to activate status filters.')}</small>
         ${sources.map(c=>`<label class="choice"><input type="checkbox" name="sourceID" value="${esc(c.id)}" ${selected.includes(c.id)?'checked':''}>${esc(c.provider?sourceLabel(c):c.name)}</label>`).join('')}
         ${state.sources.length?'':'<small>Use Connections to add your external calendars.</small>'}
       </fieldset>

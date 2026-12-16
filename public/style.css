@@ -1004,7 +1004,7 @@ main.signed-out{min-height:100svh;display:grid;place-items:center;padding:30px 0
 .choose-tone small {flex-basis:100%}
 .choose-tone label:first-child {flex:1.6}
 #choose-calendars {color:var(--accent);min-height:40px}
-.workflow-sources {border:1px solid var(--line);border-radius:12px;max-height:240px;overflow:auto;padding:10px 14px;min-width:0}
+.workflow-sources {border:1px solid var(--line);border-radius:12px;padding:10px 14px;min-width:0}
 .workflow-sources legend {font-size:13px;color:var(--accent);padding:0 6px}
 .workflow-sources label {padding-block:5px;overflow-wrap:anywhere}
 .interval-list .lead {grid-template-columns:minmax(0,.85fr) minmax(0,1fr) minmax(0,1fr) auto;align-items:end;margin-bottom:10px}

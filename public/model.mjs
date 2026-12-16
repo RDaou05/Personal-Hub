@@ -145,7 +145,9 @@ export function accepts(rule,x,work){
     case 'work':return !!work&&work===x.calendarID
     case 'source':{
       const ids=calendarIDs(rule)
-      return x.source?ids.includes(x.calendarID):ids.includes('local')||ids.includes('local:'+x.category)
+      if(!x.source)return ids.includes('local')||ids.includes('local:'+x.category)
+      if(work&&work===x.calendarID&&ids.some(workScope))return ids.includes('work.'+workStatus(x,work))
+      return ids.includes(x.calendarID)
     }
     case 'local':return !x.source
     default:return !x.source&&x.category===rule.scope
