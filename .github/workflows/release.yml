@@ -72,7 +72,10 @@ jobs:
           test -s bundles/latest.yml
           test -s "bundles/Dayline-${tag#v}-arm64.zip"
           test -s "bundles/Dayline-${tag#v}-x64.zip"
-          ls bundles/*.exe
+          installer=$(awk '/^path: /{print $2}' bundles/latest.yml)
+          test "$installer" = "Dayline-Setup-${tag#v}.exe"
+          test -s "bundles/$installer.blockmap"
+          test "$(openssl dgst -sha512 -binary "bundles/$installer" | openssl base64 -A)" = "$(awk '/^sha512: /{print $2}' bundles/latest.yml)"
           gh release create "$tag" bundles/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "Dayline ${tag#v}" --notes "Personal builds for macOS 14+ and Windows x64. macOS builds are ad hoc signed and not notarized. Windows builds are unsigned. See DESKTOP.md for installation and update requirements."
   iphone:
     if: github.ref == 'refs/heads/main'

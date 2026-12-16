@@ -37,6 +37,7 @@ mac:
 win:
   target: nsis
 nsis:
+  artifactName: Dayline-Setup-${version}.exe
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
