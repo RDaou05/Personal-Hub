@@ -35,7 +35,13 @@ struct DaylineApp: App {
                 .tint(.lime)
                 #if DEBUG && targetEnvironment(simulator)
                 .task {
-                    guard ProcessInfo.processInfo.environment["DAYLINE_SCREEN"]=="alarm" else {return}
+                    let mode=ProcessInfo.processInfo.environment["DAYLINE_SCREEN"]
+                    if mode=="swipe-test" {
+                        try? await Task.sleep(for:.seconds(1))
+                        await store.alarmDisplay.testSwipe()
+                        return
+                    }
+                    guard mode=="alarm" else {return}
                     try? await Task.sleep(for:.seconds(1))
                     store.alarmDisplay.present("preview",title:"Morning routine",play:false){store.alarmDisplay.hide()}
                 }
@@ -54,8 +60,8 @@ struct DaylineApp: App {
                 }
                 .onChange(of:phase,initial:true) { _,next in
                     if next == .background {
-                        store.alarmDisplay.hide()
-                        store.sync.stop()
+                        store.alarmDisplay.conceal()
+                        if !store.alarmDisplay.isPlaying || store.login?.biometric==true { store.sync.stop() }
                         if store.login?.biometric==true { store.locked=true }
                         return
                     }

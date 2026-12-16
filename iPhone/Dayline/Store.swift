@@ -125,7 +125,9 @@ final class Store: ObservableObject {
     private var systemPlaying=Set<String>()
     func consumeDismissals(){
         guard let owner=login?.id,!locked else {return}
-        let key="stopped."+owner
+        // The old queue also included unintentional system swipes.
+        UserDefaults.standard.removeObject(forKey:"stopped."+owner)
+        let key="explicitDismissals."+owner
         guard let pending=UserDefaults.standard.dictionary(forKey:key) as? [String:Double] else {return}
         change { state in
             for (id,at) in pending where Date.now.milliseconds-at<172800000 {
@@ -135,7 +137,8 @@ final class Store: ObservableObject {
         if pending.keys.allSatisfy({device.stops?[$0] != nil}) {UserDefaults.standard.removeObject(forKey:key)}
     }
     private func presentAlarms(){
-        guard !locked,login != nil else {alarmDisplay.hide();return}
+        guard login != nil else {alarmDisplay.hide();return}
+        guard !locked else {alarmDisplay.conceal();return}
         for id in Set(activeAlarms.keys).union((device.fires ?? [:]).keys) {
             var label:String?
             if let item=data.list(.alarm).first(where:{ id.split(separator:".").dropLast().joined(separator:".")=="i."+$0.id && device.routes($0.targets) }) {label=item.title}
@@ -152,7 +155,16 @@ final class Store: ObservableObject {
                 activeAlarms[id]=label
             }
         }
-        guard let id=activeAlarms.keys.sorted().first,let title=activeAlarms[id] else {alarmDisplay.hide();return}
+        guard let id=activeAlarms.keys.sorted().first,let title=activeAlarms[id] else {
+            let wasPlaying=alarmDisplay.isPlaying
+            alarmDisplay.hide()
+            if wasPlaying && UIApplication.shared.applicationState == .background {sync.stop()}
+            return
+        }
+        // A scheduled ID is not proof that iOS is still producing sound.
+        if #available(iOS 26.0,*),systemPlaying.contains(id),!systemIsRinging(id) {
+            systemPlaying.remove(id)
+        }
         let tone=id.hasPrefix("i.") ? data.list(.alarm).first{ id.hasPrefix("i."+$0.id+".") }?.tone : routines.first{ id.hasPrefix("r."+$0.id+".") }?.tone
         alarmDisplay.present(id,title:title,tone:tone,play:!systemPlaying.contains(id)){ [weak self] in
             self?.change { $0.signal(id,stop:true) }

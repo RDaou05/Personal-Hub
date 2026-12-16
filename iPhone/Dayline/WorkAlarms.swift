@@ -36,6 +36,18 @@ extension Store {
 
     private func digest(_ text:String)->String { Data(SHA256.hash(data:Data(text.utf8))).base64EncodedString() }
 
+    func systemIsRinging(_ occurrence:String)->Bool {
+        guard let alarms=try? AlarmManager.shared.alarms else {return false}
+        return alarms.contains { alarm in
+            guard UserDefaults.standard.string(forKey:"alarm."+alarm.id.uuidString)==occurrence else {return false}
+            if alarm.state == .alerting {return true}
+            if case .fixed(let date)=alarm.schedule,alarm.state == .scheduled {
+                return abs(date.timeIntervalSinceNow)<2
+            }
+            return false
+        }
+    }
+
     func updateWorkAlarms(_ runs:[AlarmOccurrence],owner:String?) async -> Set<String> {
         let manager=AlarmManager.shared
         guard manager.authorizationState == .authorized else {
@@ -74,18 +86,20 @@ extension Store {
                 guard !Task.isCancelled,login?.id==owner else {return scheduled}
                 let id=alarmID(run,owner:owner)
                 let tone=Ringtone.lookup(run.tone)
-                let signature=digest(run.body+"|"+tone.id)
+                // Re-register pre-upgrade alarms with the explicit dismissal action.
+                let signature=digest("explicit-dismiss-v1|"+run.body+"|"+tone.id)
                 if !current.contains(id) || UserDefaults.standard.string(forKey:"body."+id.uuidString) != signature {
                     if current.contains(id) { try manager.cancel(id:id) }
+                    let dismiss=AlarmButton(text:"Dismiss everywhere",textColor:.white,systemImageName:"checkmark.circle.fill")
                     let alert:AlarmPresentation.Alert
                     if #available(iOS 26.1,*) {
-                        alert=AlarmPresentation.Alert(title:"\(run.body)")
+                        alert=AlarmPresentation.Alert(title:"\(run.body)",secondaryButton:dismiss,secondaryButtonBehavior:.custom)
                     } else {
                         let stop=AlarmButton(text:"Stop",textColor:.white,systemImageName:"stop.fill")
-                        alert=AlarmPresentation.Alert(title:"\(run.body)",stopButton:stop)
+                        alert=AlarmPresentation.Alert(title:"\(run.body)",stopButton:stop,secondaryButton:dismiss,secondaryButtonBehavior:.custom)
                     }
                     let attributes=AlarmAttributes<WorkAlarmMetadata>(presentation:AlarmPresentation(alert:alert),tintColor:.lime)
-                    _=try await manager.schedule(id:id,configuration:.alarm(schedule:.fixed(run.date),attributes:attributes,stopIntent:StopDaylineAlarm(owner,run.key),sound:tone.url==nil ? .default:.named(tone.id+".wav")))
+                    _=try await manager.schedule(id:id,configuration:.alarm(schedule:.fixed(run.date),attributes:attributes,stopIntent:nil,secondaryIntent:DismissDaylineEverywhere(owner,run.key,id.uuidString),sound:tone.url==nil ? .default:.named(tone.id+".wav")))
                     index.insert(id.uuidString)
                     UserDefaults.standard.set(run.key,forKey:"alarm."+id.uuidString)
                     UserDefaults.standard.set(signature,forKey:"body."+id.uuidString)
@@ -99,19 +113,36 @@ extension Store {
 }
 
 @available(iOS 26.0,*)
+// Older scheduled alarms may still reference this intent before the first
+// schedule refresh. iOS may invoke it on swipe, so it must never publish a stop.
 struct StopDaylineAlarm:LiveActivityIntent {
+    static var title:LocalizedStringResource="Stop on this iPhone"
+    static var isDiscoverable:Bool {false}
+    @Parameter(title:"Account") var owner:String
+    @Parameter(title:"Occurrence") var occurrence:String
+    func perform() async throws -> some IntentResult { .result() }
+}
+
+@available(iOS 26.0,*)
+struct DismissDaylineEverywhere:LiveActivityIntent {
     static var title:LocalizedStringResource="Dismiss Dayline alarm"
     static var isDiscoverable:Bool {false}
     @Parameter(title:"Account") var owner:String
     @Parameter(title:"Occurrence") var occurrence:String
+    @Parameter(title:"Alarm") var alarmID:String
     init(){}
-    init(_ owner:String,_ occurrence:String){self.owner=owner;self.occurrence=occurrence}
+    init(_ owner:String,_ occurrence:String,_ alarmID:String){
+        self.owner=owner;self.occurrence=occurrence;self.alarmID=alarmID
+    }
     @MainActor func perform() async throws -> some IntentResult {
+        if let id=UUID(uuidString:alarmID),UserDefaults.standard.string(forKey:"alarm."+id.uuidString)==occurrence {
+            try? AlarmManager.shared.stop(id:id)
+        }
         let store=Store.shared
         // A locked phone may not have access to its signed-in session yet.
-        var pending=UserDefaults.standard.dictionary(forKey:"stopped."+owner) as? [String:Double] ?? [:]
+        var pending=UserDefaults.standard.dictionary(forKey:"explicitDismissals."+owner) as? [String:Double] ?? [:]
         pending[occurrence]=Date.now.milliseconds.rounded()
-        UserDefaults.standard.set(pending,forKey:"stopped."+owner)
+        UserDefaults.standard.set(pending,forKey:"explicitDismissals."+owner)
         if store.checking {
             for _ in 0..<20 where store.checking { try? await Task.sleep(for:.milliseconds(100)) }
         }
@@ -134,6 +165,9 @@ struct AlarmAccess:View {
                 if enabled { Task { await store.enableWorkRinging() } }
                 else { store.change { $0.workRinging=false } }
             }))
+            if store.device.workRinging==true {
+                Text("Tap Dismiss everywhere on the system alarm to stop all devices. Swiping away or using Stop affects only this iPhone.").font(.footnote).foregroundStyle(.secondary)
+            }
             Text(store.device.workRinging==true ? store.workAlarmStatus:"Enable for system alarms while locked or outside Dayline. Otherwise alarms ring only with Dayline open.")
                 .font(.footnote).foregroundStyle(.secondary)
         } else { Text("Keep Dayline open to hear alarms. System alarms require iOS 26.").font(.footnote) }
@@ -258,25 +292,80 @@ struct RingScreen:View {
     }
 }
 
+private protocol AlarmPlayback:AnyObject {
+    var isPlaying:Bool {get}
+    func stop()
+}
+extension AVAudioPlayer:AlarmPlayback {}
+
 @MainActor final class AlarmDisplay {
     private var window:UIWindow?
-    private var player:AVAudioPlayer?
+    private var player:(any AlarmPlayback)?
     private var sound:Task<Void,Never>?
     private var active:String?
-    func hide(){
+    #if DEBUG && targetEnvironment(simulator)
+    private final class TestPlayer:AlarmPlayback {
+        var isPlaying=true
+        func stop(){isPlaying=false}
+    }
+    private var testing=false
+    func testSwipe() async {
+        testing=true
+        defer {testing=false}
+        guard #available(iOS 26.0,*) else {return}
+        let owner=UUID().uuidString,key="explicitDismissals."+owner
+        let defaults=UserDefaults.standard
+        defer {defaults.removeObject(forKey:key)}
+        let old=StopDaylineAlarm()
+        old.owner=owner
+        old.occurrence="demo"
+        _=try? await old.perform()
+        precondition(defaults.object(forKey:key)==nil && defaults.object(forKey:"stopped."+owner)==nil)
+        print("PASS system stop publishes nothing")
+        for _ in 0..<30 where UIApplication.shared.applicationState != .active {
+            try? await Task.sleep(for:.milliseconds(100))
+        }
+        present("demo",title:"Test",play:true){self.hide()}
+        let initial=player
+        print("Playback started",initial?.isPlaying==true,window != nil,UIApplication.shared.applicationState.rawValue)
+        precondition(initial?.isPlaying==true)
+        try? await Task.sleep(for:.seconds(6))
+        precondition(window==nil && initial?.isPlaying==true && initial===player)
+        print("PASS background transition kept the same test player running")
+        _=try? await DismissDaylineEverywhere(owner,"demo","test").perform()
+        precondition(defaults.dictionary(forKey:key)?["demo"] != nil)
+        hide()
+        precondition(!isPlaying && initial?.isPlaying==false)
+        print("PASS explicit action queued a dismissal and local playback stopped")
+    }
+    #endif
+    var isPlaying:Bool {player?.isPlaying==true || sound != nil}
+    // Swiping Home removes the private window, not the ongoing audio session.
+    func conceal(){
         window?.isHidden=true
         window=nil
+    }
+    func hide(){
+        conceal()
+        let ownsAudio=player != nil || sound != nil
         active=nil
         player?.stop();player=nil
         sound?.cancel()
         sound=nil
+        #if DEBUG && targetEnvironment(simulator)
+        if testing {return}
+        #endif
+        if ownsAudio {
+            let audio=AVAudioSession.sharedInstance()
+            try? audio.setActive(false,options:.notifyOthersOnDeactivation)
+            try? audio.setCategory(.soloAmbient)
+        }
     }
     func present(_ key:String,title:String,tone:String?=nil,play:Bool,dismiss:@escaping ()->Void){
-        guard let scene=UIApplication.shared.connectedScenes.compactMap({$0 as? UIWindowScene}).first(where:{$0.activationState == .foregroundActive}) else {return}
         let track=Ringtone.lookup(tone)
         let identity=key+track.id
-        if active==identity && (sound != nil || player != nil)==play {return}
-        hide()
+        if active != identity || isPlaying != play {hide()}
+        guard window==nil,let scene=UIApplication.shared.connectedScenes.compactMap({$0 as? UIWindowScene}).first(where:{$0.activationState == .foregroundActive}) else {return}
         active=identity
         NotificationCenter.default.post(name:Notification.Name("DaylineRinging"),object:nil)
         let screen=UIWindow(windowScene:scene)
@@ -284,7 +373,13 @@ struct RingScreen:View {
         screen.rootViewController=UIHostingController(rootView:RingScreen(title:title,track:track,dismiss:dismiss))
         window=screen
         screen.isHidden=false
-        if play {
+        if play && !isPlaying {
+            #if DEBUG && targetEnvironment(simulator)
+            if testing {player=TestPlayer();return}
+            #endif
+            let audio=AVAudioSession.sharedInstance()
+            try? audio.setCategory(.playback)
+            try? audio.setActive(true)
             player=track.player(loop:true)
             if player != nil {return}
             sound=Task {
