@@ -58,6 +58,8 @@ struct Routine:Identifiable,Codable,Equatable {
     var repeats = 3
     var eventID:String?
     var sourceID:String?
+    var extraOffsets:[Int]?
+    var sourceIDs:[String]?
     var tone:String?
     var targets:[String]?
 
@@ -97,15 +99,21 @@ struct Routine:Identifiable,Codable,Equatable {
         Routine(name:"Event reminder",trigger:.start,action:.notify,scope:"event",text:"Upcoming event",allDay:item.time == nil,eventID:item.eventKey ?? item.id)
     }
     var workStatus:WorkStatus? { WorkStatus.allCases.first { $0.scope==scope } }
+    var calendarIDs:[String] { sourceIDs ?? [sourceID].compactMap{$0} }
+    var intervals:[Int] { Set([offset]+(extraOffsets ?? []).filter{(-43200...43200).contains($0)}).sorted() }
+    static func intervalLabel(_ value:Int)->String {
+        let n=abs(value)
+        let amount=n%60==0 ? "\(n/60)h":"\(n)m"
+        return n==0 ? "On time":amount+(value<0 ? " before":" after")
+    }
     var description:String {
         var parts = [trigger.rawValue]
         if trigger.timed {
-            let n = abs(offset)
-            let amount = n % 60 == 0 ? "\(n/60)h" : "\(n)m"
-            parts.append(offset == 0 ? "On time" : amount + (offset < 0 ? " before":" after"))
+            parts.append(intervals.map(Self.intervalLabel).joined(separator:", "))
         }
-        if trigger.event { parts.append(workStatus.map{"Work · "+$0.label} ?? ["event":"One event","all":"All calendars","work":"Work calendar","source":"Selected calendar","local":"Dayline"][scope] ?? scope) }
+        if trigger.event { parts.append(workStatus.map{"Work · "+$0.label} ?? ["event":"One event","all":"All calendars","work":"Work calendar","source":"\(calendarIDs.count) selected","local":"Dayline"][scope] ?? scope) }
         if trigger == .clock { parts.append(Day.clock(clock)) }
+        if trigger != .manual && days.isEmpty {parts.append("No days selected")}
         parts.append(action.rawValue)
         return parts.joined(separator:" · ")
     }
@@ -118,7 +126,7 @@ struct Routine:Identifiable,Codable,Equatable {
             }
             switch scope {
             case "work": return work != nil && x.calendarID == work
-            case "source": return sourceID != nil && x.calendarID == sourceID
+            case "source": return calendarIDs.contains(x.source == nil ? "local":(x.calendarID ?? ""))
             case "event": return eventID == (x.eventKey ?? x.id)
             case "local": return x.source == nil
             case "all": return true
@@ -134,7 +142,8 @@ struct Run:Identifiable,Equatable {
     var key:String
     var subject:String?
     var sequence = 0
-    var id:String { "flow-\(routine.id)-\(key)-\(sequence)" }
+    var interval = 0
+    var id:String { "flow-\(routine.id)-\(key)-\(sequence)-\(interval)" }
     var body:String {
         [routine.text.isEmpty ? routine.name:routine.text,routine.includeTitle ? subject:nil].compactMap{$0}.joined(separator:" · ")
     }
@@ -156,13 +165,17 @@ enum RoutinePlan {
         }
         func add(_ rule:Routine,_ base:Date,_ key:String,_ subject:String? = nil) {
             guard rule.days.contains(cal.component(.weekday,from:base)) else { return }
-            let date = base.addingTimeInterval(rule.trigger.timed ? Double(rule.offset)*60:0)
+            let intervals=rule.trigger.timed ? rule.intervals:[0]
             let count = rule.action == .alarm && (rule.trigger.timed || rule.trigger == .clock) ? max(1,min(rule.repeats,5)):1
-            for i in 0..<count {
-                let when = date.addingTimeInterval(Double(i)*60)
-                guard when > now || !waiting.isEmpty else { continue }
-                let run = Run(routine:rule,date:when,key:key,subject:subject,sequence:i)
-                if when > now || waiting[run.id] == when { runs[run.id] = run }
+            for (index,offset) in intervals.enumerated() {
+                for i in 0..<count {
+                    // A new interval takes precedence over a repeat at the same minute.
+                    if index+1<intervals.count && offset+i >= intervals[index+1] { break }
+                    let when=base.addingTimeInterval(Double(offset+i)*60)
+                    guard when > now || !waiting.isEmpty else {continue}
+                    let run=Run(routine:rule,date:when,key:key,subject:subject,sequence:i,interval:offset)
+                    if when > now || waiting[run.id] == when { runs[run.id] = run }
+                }
             }
         }
         for rule in rules where rule.enabled {

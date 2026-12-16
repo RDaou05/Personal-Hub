@@ -142,7 +142,7 @@ final class Store: ObservableObject {
         for id in Set(activeAlarms.keys).union((device.fires ?? [:]).keys) {
             var label:String?
             if let item=data.list(.alarm).first(where:{ id.split(separator:".").dropLast().joined(separator:".")=="i."+$0.id && device.routes($0.targets) }) {label=item.title}
-            if let rule=routines.first(where:{ $0.enabled && $0.action == .alarm && id.hasPrefix("r."+$0.id+".") && device.routes($0.targets) }) {
+            if let rule=routines.first(where:{ $0.enabled && ($0.trigger == .manual || !$0.days.isEmpty) && $0.action == .alarm && id.hasPrefix("r."+$0.id+".") && device.routes($0.targets) }) {
                 label=rule.text.isEmpty ? rule.name:rule.text
             }
             guard let label,device.stops?[id]==nil else {
@@ -398,6 +398,7 @@ final class Store: ObservableObject {
             var rule = original
             if let id = rule.eventID, let shared = aliases[id] { rule.eventID = shared }
             if let id = rule.sourceID, let shared = aliases[id] { rule.sourceID = shared }
+            rule.sourceIDs=rule.sourceIDs?.map{aliases[$0] ?? $0}
             return rule
         }
         let workID = device.workCalendar.map { aliases[$0] ?? $0 }

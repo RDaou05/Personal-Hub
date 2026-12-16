@@ -3,7 +3,7 @@ import {panelData,capture,shortcut,shortcutLabel} from './glance.mjs'
 import {connectCloud,account,scoped,calendarFeed,calendarView} from './cloud.mjs'
 import {availabilityTypes,workHex,workScope,key,shift,shiftMonth,nextAlarm,changeTimer,remaining,workspaceExport} from './model.mjs'
 import {kinds,widgets,colors,icon,esc,button,tool,time,short,nowTime,countdown,fullDate,pill} from './ui.mjs'
-import {devicePicker,page,topBar,wordCount,workflowForm,eventRules} from './views.mjs'
+import {devicePicker,page,topBar,wordCount,intervalRow,workflowForm,eventRules} from './views.mjs'
 import {recipes,planRuns,accepts,calendarSignal,timedSignal,webDestination} from './model.mjs'
 import {timerView,startArt} from './focus.mjs'
 
@@ -101,7 +101,7 @@ function chooseKey(){
   }
   window.addEventListener('keydown',listen,true)
   modal.addEventListener('close',stopPreview)
-modal.addEventListener('change',e=>{if(['tone','action'].includes(e.target.name))stopPreview()})
+modal.addEventListener('change',e=>{if(['tone','intensity','action'].includes(e.target.name))stopPreview()})
 modal.addEventListener('close',()=>window.removeEventListener('keydown',listen,true),{once:true})
 }
 const panelId=crypto.randomUUID()
@@ -500,6 +500,8 @@ function edit(kind,x={}){
       state.folded=[]
     }
     if(kind==='Alarm'){
+      item.tone=toneValue(form)
+      delete item.intensity
       item.targets=targetIDs(form)
       delete item.target
       if(!item.targets.length)return toast('Select at least one device.')
@@ -555,8 +557,8 @@ async function connect(auto=false){
       localSources=data.calendars||[]
       const alias=id=>data.aliases?.[id]||id
       const {rules,work}=state.automation
-      if(alias(work)!==work||rules.some(r=>alias(r.eventID)!==r.eventID||alias(r.sourceID)!==r.sourceID)){
-        storeAutomation({...state.automation,work:alias(work),rules:rules.map(r=>({...r,sourceID:alias(r.sourceID),eventID:alias(r.eventID)}))})
+      if(alias(work)!==work||rules.some(r=>alias(r.eventID)!==r.eventID||alias(r.sourceID)!==r.sourceID||r.sourceIDs?.some(id=>alias(id)!==id))){
+        storeAutomation({...state.automation,work:alias(work),rules:rules.map(r=>({...r,sourceID:alias(r.sourceID),sourceIDs:r.sourceIDs?.map(alias),eventID:alias(r.eventID)}))})
       }
       localEvents=data.events.map((x,i)=>({...x,id:'mac'+(x.eventKey?x.eventKey+x.date:i)}))
       state.sync='Last updated at '+nowTime()
@@ -709,7 +711,7 @@ function fire(id,title,source){
 function reconcileAlarms(){
   for(const id of new Set([...activeAlarms.keys(),...Object.keys(state.fires)])){
     const source=id.startsWith('i.')?list('Alarm').find(x=>id==='i.'+x.id+'.'+id.split('.').at(-1)):
-      state.automation.rules.find(r=>r.action==='alarm'&&r.enabled&&id.startsWith('r.'+r.id+'.'))
+      state.automation.rules.find(r=>r.action==='alarm'&&r.enabled&&(r.trigger==='manual'||r.days.length)&&id.startsWith('r.'+r.id+'.'))
     if(!source||state.stops[id]||(source.targets&&!source.targets.includes(publisher)))activeAlarms.delete(id)
     else if(!activeAlarms.has(id)&&Math.abs(Date.now()-state.fires[id])<90000)
       activeAlarms.set(id,{title:source.title||source.body||source.name,tone:source.tone})
@@ -931,7 +933,7 @@ document.addEventListener('click',e=>{
     case 'previewTone':
       if(ring.open)return
       unlock()
-      return play(audio,target.form.elements.tone.value,target,()=>toast('Unable to preview ringtone.'))
+      return play(audio,toneValue(target.form),target,()=>toast('Unable to preview ringtone.'))
     case 'sound':return beep()
     case 'defaults':return $('customize').querySelectorAll('input').forEach(el=>el.checked=true)
     case 'noteMode':
@@ -1042,7 +1044,7 @@ if(state.cloudEnabled)startCloud()
 if(disk.calendarStopped!=='yes'&&Object.values(state.feeds).some(feed=>feed.publisher===publisher))connect(true)
 if(returned==='failed')toast('Sign-in was cancelled or expired. Please try again.')
 modal.addEventListener('close',stopPreview)
-modal.addEventListener('change',e=>{if(['tone','action'].includes(e.target.name))stopPreview()})
+modal.addEventListener('change',e=>{if(['tone','intensity','action'].includes(e.target.name))stopPreview()})
 modal.addEventListener('close',()=>{if(!modal.open&&$('verify-totp'))modal.replaceChildren()})
 
 // Hover and keyboard focus reveal the exact completion of one ring.
@@ -1075,14 +1077,15 @@ function workflowAction(act,id,x){
       const name=availabilityTypes[id][0]
       return editRule({...recipes[0],name:name+' · Work alarm',scope:'work.'+id,trigger:'start',offset:-5,repeats:1,action:'alarm',body:name+' · Work calendar'})
     }
-    case 'newRule':return editRule({...recipes[0],scope:'all',name:'',body:''})
+    case 'newRule':return editRule({...recipes[0],repeats:1,scope:'all',name:'',body:''})
     case 'recipe':return editRule({...recipes[Number(id)]})
     case 'eventRule':
       if(!x)return
       if(modal.open&&$('editor')?.dataset.dirty)return toast('Save the event before configuring alerts.')
       return editRule({...recipes[0],scope:'event',eventID:x.eventKey||x.id,allDay:!x.time,name:'Event reminder',body:'Upcoming event'})
     case 'offset':{
-      const f=$('workflow-form').elements
+      const row=$('workflow-form').querySelector('.lead:last-child')
+      const f=Object.fromEntries([...row.querySelectorAll('[name]')].map(el=>[el.name,el]))
       f.amount.value=Number(id)>=60?Number(id)/60:id
       f.unit.value=Number(id)>=60?'60':'1'
       f.direction.value='-1'
@@ -1169,6 +1172,7 @@ function execute({rule,subject,key:runKey,due}){
     fire('r.'+rule.id+'.'+key+'.'+Math.floor((due??Date.now())/1000-n*60),body,rule)
   }
 }
+function toneValue(form){return form.elements.tone.value+form.elements.intensity.value}
 function editRule(rule){
   show(rule.id?'Edit workflow':'New workflow',workflowForm(rule,state),'Workflows','flow-editor')
   const form=$('workflow-form'),f=form.elements
@@ -1186,18 +1190,40 @@ function editRule(rule){
     for(const el of form.querySelectorAll('[data-part]'))el.hidden=!flags[el.dataset.part]
     for(const input of form.querySelectorAll('input,textarea,select'))input.disabled=!!input.closest('[hidden]')
     $('content-label').textContent=action==='shortcut'?'Shortcut name · runs on iPhone only':action==='link'?'HTTPS site address · no passwords or private links':'Message or content'
-    f.amount.max=43200/Number(f.unit.value)
+    if(action==='alarm')$('content-label').textContent='Alarm message · defaults to workflow name'
+    $('clock-label').textContent=evt?'First day reference time for all-day events · intervals apply to this time':'Run time'
+    const sourceIDs=flags.source?[...form.querySelectorAll('[name=sourceID]:checked')].map(el=>el.value):[]
+    const offsets=[]
+    for(const row of form.querySelectorAll('.lead')){
+      const amount=row.querySelector('[name=amount]'),unit=Number(row.querySelector('[name=unit]').value)
+      amount.max=43200/unit
+      const offset=Number(amount.value)*unit*Number(row.querySelector('[name=direction]').value)
+      amount.setCustomValidity(timed&&offsets.includes(offset)?'Choose a different interval.':'')
+      offsets.push(offset)
+    }
     const days=[...form.querySelectorAll('[name=days]:checked')].map(el=>Number(el.value))
-    const next={...rule,trigger,action,tone:action==='alarm'?f.tone.value:undefined,targets:action==='alarm'?targetIDs(form):undefined,name:f.namedItem('name').value.trim(),body:f.body.value.trim(),
+    const next={...rule,trigger,action,tone:action==='alarm'?toneValue(form):undefined,targets:action==='alarm'?targetIDs(form):undefined,name:f.namedItem('name').value.trim(),body:f.body.value.trim(),
       sound:f.sound.checked,enabled:f.enabled.checked,keyword:f.keyword.value.trim(),priority:f.priority.value,
-      scope:evt?f.scope.value:'all',sourceID:flags.source?f.sourceID.value:undefined,eventID:evt&&f.scope.value==='event'?rule.eventID:undefined,
-      offset:Number(f.amount.value)*Number(f.unit.value)*Number(f.direction.value),allDay:f.allDay.checked,clock:f.clock.value,
+      scope:evt?f.scope.value:'all',sourceID:sourceIDs[0],sourceIDs:sourceIDs.length>1?sourceIDs:undefined,eventID:evt&&f.scope.value==='event'?rule.eventID:undefined,
+      offset:offsets[0],extraOffsets:timed&&offsets.length>1?offsets.slice(1):undefined,allDay:f.allDay.checked,clock:f.clock.value,
       includeTitle:f.includeTitle.checked,minutes:Number(f.minutes.value),repeats:Number(f.repeats.value),days}
     const run=next.enabled&&form.checkValidity()?plan([next])[0]:null
-    $('plan-preview').textContent=!next.enabled?'Paused':manual?'Runs only when you press Play.':trigger==='complete'?'Runs on completion of matching tasks.':
+    $('plan-preview').textContent=!next.enabled?'Paused':manual?'Runs only when you press Play.':!days.length?'No days selected. This workflow will never run automatically.':trigger==='complete'?'Runs on completion of matching tasks.':
       run?'Next run · '+new Date(run.due).toLocaleString():'No upcoming matches. Examples never trigger workflows.'
     return next
   }
+  form.addEventListener('click',e=>{
+    const list=form.querySelector('.interval-list')
+    if(e.target.id==='add-interval'){
+      const next=update(),used=new Set([next.offset,...(next.extraOffsets||[])])
+      let value=[-5,-10,-15,-30,-60,0,5].find(n=>!used.has(n))??-1
+      while(used.has(value))value--
+      list.insertAdjacentHTML('beforeend',intervalRow(value))
+      list.lastElementChild.querySelector('input').focus()
+    }else if(e.target.closest('[data-remove-interval]')&&list.children.length>1)e.target.closest('.lead').remove()
+    else return
+    update()
+  })
   form.oninput=update
   form.onchange=update
   update()
@@ -1206,7 +1232,6 @@ function editRule(rule){
     const next=update()
     if(next.action==='alarm'&&!next.targets.length)return toast('Select at least one device.')
     if(!next.name)return toast('Enter a workflow name.')
-    if(next.trigger!=='manual'&&!next.days.length)return toast('Choose at least one day.')
     if(next.action==='link'&&!webDestination(next.body))return toast('Choose an HTTPS website without sign-in details.')
     if(next.scope==='source'&&!next.sourceID)return toast('Choose a calendar in Connections.')
     next.id??=crypto.randomUUID()

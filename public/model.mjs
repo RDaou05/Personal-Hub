@@ -143,18 +143,27 @@ export function accepts(rule,x,work){
     case 'all':return true
     case 'event':return rule.eventID===(x.eventKey||x.id)
     case 'work':return !!work&&work===x.calendarID
-    case 'source':return !!rule.sourceID&&rule.sourceID===x.calendarID
+    case 'source':return calendarIDs(rule).includes(x.source?x.calendarID:'local')
     case 'local':return !x.source
     default:return !x.source&&x.category===rule.scope
   }
 }
-export function describeRule(rule){
-  const {trigger,offset,scope}=rule
+export function calendarIDs(rule){
+  return Array.isArray(rule.sourceIDs)?rule.sourceIDs:[rule.sourceID].filter(Boolean)
+}
+export function intervals(rule){
+  const extras=Array.isArray(rule.extraOffsets)?rule.extraOffsets.filter(n=>Number.isInteger(n)&&Math.abs(n)<=43200):[]
+  return [...new Set([rule.offset,...extras])].sort((a,b)=>a-b)
+}
+export function intervalLabel(offset){
   const n=Math.abs(offset)
-  const amount=n%60?n+'m':n/60+'h'
-  const lead=n?amount+(offset<0?' before':' after'):'On time'
-  const target=workScope(scope)?'Work · '+availabilityTypes[workScope(scope)][0]:({work:'Work calendar',all:'All calendars',local:'Dayline',source:'Selected calendar',event:'One event'})[scope]||'Dayline · '+scope
-  return [signals[trigger],calendarSignal(trigger)&&target,timedSignal(trigger)&&lead,trigger==='clock'&&rule.clock,rule.action==='shortcut'?'Apple Shortcut · iPhone':effects[rule.action]].filter(Boolean).join(' · ')
+  return n?(n%60?n+'m':n/60+'h')+(offset<0?' before':' after'):'On time'
+}
+export function describeRule(rule){
+  const {trigger,scope}=rule
+  const lead=intervals(rule).map(intervalLabel).join(', ')
+  const target=workScope(scope)?'Work · '+availabilityTypes[workScope(scope)][0]:({work:'Work calendar',all:'All calendars',local:'Dayline',source:calendarIDs(rule).length+' selected',event:'One event'})[scope]||'Dayline · '+scope
+  return [signals[trigger],trigger!=='manual'&&!rule.days.length&&'No days selected',calendarSignal(trigger)&&target,timedSignal(trigger)&&lead,trigger==='clock'&&rule.clock,rule.action==='shortcut'?'Apple Shortcut · iPhone':effects[rule.action]].filter(Boolean).join(' · ')
 }
 export function planRuns(rules,items,work,timer,now=Date.now(),pending=[]){
   const planned=new Map()
@@ -166,14 +175,17 @@ export function planRuns(rules,items,work,timer,now=Date.now(),pending=[]){
   }
   function schedule(rule,base,id,subject){
     if(!Number.isFinite(base)||!rule.days.includes(new Date(base).getDay()))return
-    const at=base+(timedSignal(rule.trigger)?rule.offset*60000:0)
+    const times=timedSignal(rule.trigger)?intervals(rule):[0]
     const repeats=rule.action==='alarm'&&(timedSignal(rule.trigger)||rule.trigger==='clock')?rule.repeats:1
-    for(let n=0;n<repeats;n++){
-      const due=at+n*60000
-      if(due<=now&&!waiting.size)continue
-      const key=JSON.stringify([rule.id,id,n])
-      if(due<=now&&waiting.get(key)!==due)continue
-      planned.set(key,{key,due,rule,subject})
+    for(const [index,offset] of times.entries()){
+      for(let n=0;n<repeats;n++){
+        if(offset+n>=times[index+1])break
+        const due=base+(offset+n)*60000
+        if(due<=now&&!waiting.size)continue
+        const key=JSON.stringify([rule.id,id,n,offset])
+        if(due<=now&&waiting.get(key)!==due)continue
+        planned.set(key,{key,due,rule,subject})
+      }
     }
   }
   for(const rule of rules.filter(rule=>rule.enabled)){

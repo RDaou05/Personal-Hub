@@ -43,7 +43,7 @@ export const server=http.createServer(async(req,res)=>{
       const {stdout}=await run(native?fileURLToPath(new URL('./native/Calendar',import.meta.url)):'/usr/bin/swift',[...(native?[]:['Calendar.swift']),...(refresh?['--authorized-only']:[])],{cwd:import.meta.dirname,timeout:90000,maxBuffer:16000000})
       return send(200,'application/json',stdout)
     }
-    if(req.url==='/iPhone/Dayline/Tones/ringtones.json'||/^\/tones\/Dayline(?:0[1-9]|[1-4]\d|50)\.wav$/.test(req.url)){
+    if(req.url==='/iPhone/Dayline/Tones/ringtones.json'||/^\/tones\/Dayline(?:0[1-9]|[1-4]\d|50)(?:-loud|-max)?\.wav$/.test(req.url)){
       const file=req.url.split('/').pop()
       return send(200,file.endsWith('.json')?'application/json':'audio/wav',await readFile(new URL('iPhone/Dayline/Tones/'+file,import.meta.url)))
     }

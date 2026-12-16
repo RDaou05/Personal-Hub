@@ -28,14 +28,14 @@ Dayline uses local clocks and shares ring and dismissal signals with the signed-
 
 On desktop, open **Connections** and choose your **Work calendar**. On iPhone, go to **Library → Settings & transfer → Calendar sync & work calendar** and select the same calendar if it has not synced. Open **Colors & alarms**. Choose swatches for Busy, Tentative, Away, Free, Working elsewhere and Other. Dayline checks availability and exact shared labels such as “Out of Office”. If Outlook exposes every block as Busy with no other information, there is no way to distinguish them.
 
-For two alarms on Busy events, add a Busy alarm, choose **30 minutes before** and save. Add another for **5 minutes before**. Tap a saved rule to change its timing, weekdays, text, filter, all-day behavior or repeats. The rules follow the selected work calendar. Other existing workflows can still alert on any matching meeting, so review calendar-wide rules for duplicates.
+For two alarms on Busy events, add a Busy alarm, choose **30 minutes before**, tap **Add interval**, choose **5 minutes before** and save. Tap a saved rule to change its timing, weekdays, text, filter, all-day behavior or repeats. The rules follow the selected work calendar. Other existing workflows can still alert on any matching meeting, so review calendar-wide rules for duplicates.
 
 On iOS 26 or later, enable **Ring with iPhone alarms** and allow alarm access to schedule up to 30 upcoming alarm occurrences. Each repeat takes one slot. Scheduled alarms can ring while Dayline is closed. Open Dayline to pick up changes, cancellations and later events. Later occurrences need the queue to refresh. Alarm access and the ringing switch stay local to the phone. On desktop keep Dayline running and the computer awake. Alarms sound until dismissed.
 
 ## Set two alerts for each meeting
 
 1. Open **Workflows → Templates → Meeting heads-up**. Keep **Work calendar** selected. Choose **1 hour before**, select your weekdays and save. Keep the matching title off to use a generic message.
-2. Open **Join on time**. Set **2 minutes before** and **3** alarm sounds. For a 10 AM meeting, expect the first reminder at 9 AM and sounds at 9:58, 9:59 and 10 AM.
+2. Open **Join on time**. Set **2 minutes before** and **3** attempts. For a 10 AM meeting, expect the first reminder at 9 AM and sounds at 9:58, 9:59 and 10 AM.
 3. Check **Upcoming**. If the list is empty, check the selected source, event time, matching days and any title filter. Each saved workflow runs independently. Pause or delete either one without affecting the other.
 
 For a one-off alert, open a saved event in **Calendar** and choose **Add reminder or alarm**. Leave **This occurrence** selected. Opening a calendar-wide rule from an event edits it for all its matches. Example events and tasks never run workflows.
@@ -48,11 +48,11 @@ Create a local Dayline event starting five minutes from now. Save it, reopen it 
 
 The 30 templates are starting points. Selecting one opens a draft. It only runs after you save it enabled.
 
-- **Calendar** can match event start or end, a single occurrence, a chosen system calendar, Work, all calendars or a local Dayline category. **Dayline · Work** refers to manually created local work events. **Work calendar** follows your shared calendar selection.
-- **Timing** supports whole minutes or hours up to 30 days before or after the event or task deadline. Zero means on time. Weekday filters apply to the underlying date before the offset. All-day events are excluded unless enabled. For those, both start and end rules use the chosen time on the first day.
+- **Calendar** can match event start or end, a single occurrence, one or more calendars under **Choose calendars**, Work, all calendars or a local Dayline category. **Dayline · Work** refers to manually created local work events. **Work calendar** follows your shared calendar selection.
+- **Timing** supports whole minutes or hours up to 30 days before or after the event or task deadline. Zero means on time. Use **Add interval** for additional times. Clearing all seven days stops automatic runs. Weekday filters apply to the underlying date before the offset. All-day events are excluded unless enabled. For those, both start and end rules use the chosen time on the first day.
 - **Tasks and focus** can match a timed task deadline, a task completion or a focus session ending. Filter tasks by priority or title. A deadline workflow adds an alert to the task’s own timed reminder.
 - **Daily and weekly** routines run at a chosen local time on selected days. Try a morning focus session, a lunch alarm, a weekly review task or a journal note.
-- **Actions** can show a notification, sound an alarm, create a task, write a note or start focus. Timed alarms can sound one to five times, one minute apart. Each sound is a separate run. Pausing a rule cancels remaining runs after rescheduling. Starting focus preserves an active or paused session.
+- **Actions** can show a notification, sound an alarm, create a task, write a note or start focus. Each interval has one to five attempts including the first, one minute apart. Dismissing an interval cancels its retries, leaving later intervals intact. Retries end when the next interval begins. Pausing a rule cancels remaining runs after rescheduling. Starting focus preserves an active or paused session.
 - **On demand** routines run with Play. The desktop browser can open an HTTPS site. The iPhone can [run a named Apple Shortcut](https://support.apple.com/en-is/guide/shortcuts/apd624386f42/10.0/ios/27). Both require confirmation. Use public site URLs without secrets and only shortcuts you trust.
 
 ## Delivery and privacy
@@ -69,12 +69,4 @@ The calendar selection and occurrence rules use hashed identifiers. Imported eve
 
 Open a regular alarm or an alarm workflow and choose **Ringtone**. Use Preview on desktop or the play button beside a sound on iPhone. Selecting a sound and saving changes that alarm on its selected devices. Leave the reminder action selected for a simple notification. The sunrise animation follows the amplitude of the chosen sound. Reduce Motion keeps the scene still.
 
-Dayline01 through Dayline20 are mono WAV conversions of the [Clipabay free ringtone pack](https://clipabay.com/free-ringtones) by Black Ribbon Studios. The source pack includes the following dedication. Dayline21 through Dayline50 are original synthesized loops.
-
-CC0 1.0 Universal (public domain dedication)
-
-To the extent possible under law, Black Ribbon Studios has waived all copyright and related or
-neighbouring rights to the files in this pack. You can copy, modify, distribute and use them,
-even for commercial purposes, all without asking permission. No credit needed.
-
-Full legal text: https://creativecommons.org/publicdomain/zero/1.0/legalcode
+Choose **Normal**, **Loud** or **Max** per alarm. Loud and Max increase average signal level using compression. Previews are quieter and playback still depends on device settings. Dayline includes 49 original nonmusical signals and the original Signal Fire. Existing selections keep their slot in the updated library. Run `python3 iPhone/generate-tones.py` to regenerate the variants using the bundled Signal Fire recording.

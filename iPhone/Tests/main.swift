@@ -208,4 +208,28 @@ check(synced.workspace.list(.alarm).first?.tone=="Dayline17" && synced.routines?
 clockAlarm.tone="Dayline20"
 routed.workspace.put(clockAlarm)
 check(AlarmOccurrence.queue(routed,runs:[],now:now).first?.tone=="Dayline20","alarm queue uses the selected ringtone")
+var multi=alarm
+multi.scope="source"
+multi.sourceID="work-id"
+multi.sourceIDs=["work-id","other"]
+multi.offset = -10
+multi.extraOffsets=[-5,10]
+multi.tone="Dayline50-max"
+multi.repeats=1
+let intervals=plan([multi])
+check(intervals.map(\.date)==[-600.0,-300,600].map{start.addingTimeInterval($0)},"independent before and after intervals")
+check(Set(intervals.map{AlarmOccurrence($0).key}).count==3,"intervals dismiss independently")
+var alternate=shared
+alternate.calendarID="other"
+check(plan([multi],[alternate]).count==3,"secondary calendar included")
+alternate.calendarID="unselected"
+check(plan([multi],[alternate]).isEmpty,"unselected calendar ignored")
+multi.extraOffsets=[-8]
+multi.repeats=3
+check(plan([multi]).map(\.sequence)==[0,1,0,1,2],"overlap gives priority to next interval")
+multi.days=[]
+check(plan([multi]).isEmpty,"clearing weekdays prevents all runs")
+routed.routines=[multi]
+let syncedIntervals=try SyncRecords.decode(SyncRecords.encode(routed),into:routed)
+check(syncedIntervals.routines==[multi],"sync preserves calendar list, zero days, intervals and sound volume")
 print("\(count) phone model checks passed")

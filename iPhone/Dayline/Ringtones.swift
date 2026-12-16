@@ -2,7 +2,8 @@ import SwiftUI
 import AVFoundation
 
 struct Ringtone:Decodable,Identifiable {
-    let id,name,group:String
+    var id:String
+    let name,group:String
     let seconds:Double
     let wave:[Double]
     static let all:[Ringtone]={
@@ -11,8 +12,19 @@ struct Ringtone:Decodable,Identifiable {
               let tones=try? JSONDecoder().decode([Ringtone].self,from:data) else {return []}
         return tones
     }()
+    enum Volume:String,CaseIterable {
+        case normal="",loud="-loud",max="-max"
+        var label:String {
+            switch self {case .normal:"Normal";case .loud:"Loud";case .max:"Max"}
+        }
+    }
+    var volume:Volume { Volume.allCases.first{!$0.rawValue.isEmpty && id.hasSuffix($0.rawValue)} ?? .normal }
+    var base:String { String(id.dropLast(volume.rawValue.count)) }
     static func lookup(_ id:String?)->Ringtone {
-        all.first{$0.id==id} ?? all.first ?? Ringtone(id:"Dayline01",name:"Marimba Morning",group:"Classics",seconds:1,wave:[50])
+        let match=all.first{tone in Volume.allCases.contains{tone.id+$0.rawValue==id}}
+        var tone=match ?? all.first ?? Ringtone(id:"Dayline01",name:"Double tap",group:"Pulses",seconds:1,wave:[50])
+        if match != nil,let id { tone.id=id }
+        return tone
     }
     var url:URL? { Bundle.main.url(forResource:id,withExtension:"wav") }
     func player(loop:Bool)->AVAudioPlayer? {
@@ -26,9 +38,14 @@ struct Ringtone:Decodable,Identifiable {
 struct ToneLink:View {
     @Binding var tone:String?
     var body:some View {
+        let track=Ringtone.lookup(tone)
         NavigationLink { ToneBrowser(selection:$tone) } label:{
-            LabeledContent("Ringtone",value:Ringtone.lookup(tone).name)
+            LabeledContent("Alarm sound",value:track.name)
         }
+        Picker("Alarm volume",selection:Binding(get:{track.volume},set:{tone=track.base+$0.rawValue})){
+            ForEach(Ringtone.Volume.allCases,id:\.self){Text($0.label).tag($0)}
+        }.pickerStyle(.segmented)
+        Text("Loud and Max use stronger recordings. Previews are quieter. Device volume still applies.").font(.footnote).foregroundStyle(.secondary)
     }
 }
 private struct ToneBrowser:View {
@@ -54,28 +71,28 @@ private struct ToneBrowser:View {
                                     let wasPlaying=playing==tone.id
                                     stop()
                                     if !wasPlaying {
-                                        preview=tone.player(loop:false)
+                                        preview=Ringtone.lookup(tone.id+Ringtone.lookup(selection).volume.rawValue).player(loop:false)
                                         playing=tone.id
                                     }
                                 } label:{
                                     Image(systemName:playing==tone.id ? "stop.circle.fill":"play.circle").font(.title2).frame(width:44,height:44)
                                 }.buttonStyle(.borderless).accessibilityLabel((playing==tone.id ? "Stop ":"Preview ")+tone.name)
                                 Button {
-                                    selection=tone.id
+                                    selection=tone.id+Ringtone.lookup(selection).volume.rawValue
                                 } label:{
                                     HStack {
                                         Text(tone.name).foregroundStyle(.primary)
                                         Spacer()
-                                        if Ringtone.lookup(selection).id==tone.id {Image(systemName:"checkmark").foregroundStyle(Color.lime)}
+                                        if Ringtone.lookup(selection).base==tone.id {Image(systemName:"checkmark").foregroundStyle(Color.lime)}
                                     }.contentShape(Rectangle())
-                                }.buttonStyle(.plain).accessibilityValue(Ringtone.lookup(selection).id==tone.id ? "Selected":"")
+                                }.buttonStyle(.plain).accessibilityValue(Ringtone.lookup(selection).base==tone.id ? "Selected":"")
                             }
                         }
                     }
                 }
             }
         }
-        .navigationTitle("Ringtone").searchable(text:$search,prompt:"Find a sound")
+        .navigationTitle("Alarm sound").searchable(text:$search,prompt:"Find a sound")
         .task(id:playing){
             while !Task.isCancelled && preview?.isPlaying==true {try? await Task.sleep(for:.milliseconds(120))}
             if !Task.isCancelled {stop()}

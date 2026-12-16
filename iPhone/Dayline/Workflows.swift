@@ -160,7 +160,7 @@ struct Workflows:View {
         }
         .refreshable { await store.refreshWorkspace() }
         .navigationTitle("Workflows").searchable(text:$query,prompt:"Search workflows and templates")
-        .toolbar { Button("Create workflow",systemImage:"plus") { editing = Routine(name:"",trigger:.start,action:.notify) } }
+        .toolbar { Button("Create workflow",systemImage:"plus") { editing = Routine(name:"",trigger:.start,action:.notify,repeats:1) } }
         .sheet(item:$editing) { rule in RoutineEditor(rule:rule) { query = ""; tab = "My workflows" } }
         .confirmationDialog("Run \(pending?.name ?? "")?",isPresented:Binding(get:{pending != nil},set:{if !$0 { pending = nil }}),titleVisibility:.visible,presenting:pending) { rule in
             Button(rule.action == .shortcut ? "Run shortcut “\(rule.text)”":rule.action == .link ? "Open "+rule.text:"Run now") { launch(rule) }
@@ -183,24 +183,85 @@ struct WorkflowLabel:View {
     }
 }
 
+private struct IntervalDraft:Identifiable {
+    let id=UUID()
+    var hours:Bool
+    var after:Bool
+    var amount:String
+    init(_ offset:Int) {
+        hours=offset != 0 && offset % 60 == 0
+        after=offset > 0
+        amount=String(abs(offset)/(hours ? 60:1))
+    }
+    var value:Int? {
+        guard let n=Int(amount),(0...(hours ? 720:43200)).contains(n) else {return nil}
+        return n*(hours ? 60:1)*(after ? 1:-1)
+    }
+}
+private struct IntervalFields:View {
+    @Binding var rows:[IntervalDraft]
+    var body:some View {
+        ForEach($rows){ $row in
+            HStack(spacing:4){
+                TextField("0",text:$row.amount).keyboardType(.numberPad).frame(minWidth:38)
+                    .accessibilityLabel("Interval")
+                Picker("Unit",selection:$row.hours) {
+                    Text("Min").tag(false)
+                    Text("Hours").tag(true)
+                }.labelsHidden()
+                Picker("Direction",selection:$row.after) {
+                    Text("Before").tag(false)
+                    Text("After").tag(true)
+                }.labelsHidden()
+                if rows.count>1 {
+                    Button(role:.destructive) {
+                        let id=row.id
+                        rows.removeAll{$0.id==id}
+                    } label:{ Image(systemName:"minus.circle").frame(width:32,height:40) }
+                    .buttonStyle(.borderless).accessibilityLabel("Remove interval")
+                }
+            }
+        }
+        Button("Add interval",systemImage:"plus.circle"){
+            let values=rows.compactMap(\.value)
+            var minutes=[-5,-10,-15,-30,-60,0,5].first{!values.contains($0)} ?? -1
+            while values.contains(minutes) {minutes -= 1}
+            rows.append(IntervalDraft(minutes))
+        }
+        ScrollView(.horizontal) {
+            HStack {
+                ForEach([0,5,10,15,30,60,120,1440],id:\.self) { n in
+                    Button(n == 0 ? "On time":n < 60 ? "\(n)m":"\(n/60)h") {
+                        if !rows.isEmpty {rows[rows.count-1]=IntervalDraft(-n)}
+                    }.buttonStyle(.bordered)
+                }
+            }
+        }.scrollIndicators(.hidden)
+        let values=rows.compactMap(\.value)
+        if values.count != rows.count || Set(values).count != rows.count {
+            Text("Choose different intervals up to 30 days.").font(.footnote).foregroundStyle(.orange)
+        } else {
+            Text("Presets set the last interval. Each interval runs independently.").font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+}
+
+
 struct RoutineEditor:View {
     @EnvironmentObject private var store:Store
     @Environment(\.dismiss) var dismiss
     @State var rule:Routine
     var onSave:()->Void = {}
     @State private var remove = false
-    @State private var hours = false
-    @State private var after = false
-    @State private var amount = ""
+    @State private var rows=[IntervalDraft]()
+    private var offsets:[Int] {rows.compactMap(\.value)}
     var wasAlarm:Bool { store.routines.contains{$0.id==rule.id && $0.action == .alarm} }
     var existing:Bool { store.routines.contains { $0.id == rule.id } }
-    var value:Int? { Int(amount) }
     var valid:Bool {
         if rule.action == .alarm && rule.targets?.isEmpty==true {return false}
         if rule.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { return false }
-        if rule.trigger != .manual && rule.days.isEmpty { return false }
-        if rule.trigger.timed && !(0...(hours ? 720:43200)).contains(value ?? -1) { return false }
-        if rule.trigger.event && rule.scope == "source" && rule.sourceID == nil { return false }
+        if rule.trigger.timed && (rows.isEmpty || offsets.count != rows.count || Set(offsets).count != rows.count) {return false}
+        if rule.trigger.event && rule.scope == "source" && rule.calendarIDs.isEmpty { return false }
         if rule.action == .link {
             guard let url=URL(string:rule.text) else { return false }
             return rule.trigger == .manual && url.scheme=="https" && url.host != nil && url.user==nil && url.password==nil
@@ -211,11 +272,21 @@ struct RoutineEditor:View {
     var prepared:Routine {
         var copy = rule
         copy.targets=rule.action == .alarm ? store.device.destinations(rule.targets,existing:wasAlarm):nil
-        if rule.trigger.timed && valid { copy.offset = (value ?? 0)*(hours ? 60:1)*(after ? 1 : -1) }
+        if rule.trigger.timed,let first=offsets.first {copy.offset=first}
+        copy.extraOffsets=rule.trigger.timed && offsets.count>1 ? Array(offsets.dropFirst()):nil
         if !rule.trigger.event || copy.scope != "event" { copy.eventID = nil }
-        if !rule.trigger.event || copy.scope != "source" { copy.sourceID = nil }
+        let selected=rule.trigger.event && copy.scope=="source" ? rule.calendarIDs:[]
+        copy.sourceID=selected.first
+        copy.sourceIDs=selected.count>1 ? selected:nil
         if !rule.trigger.event { copy.scope = "all" }
         return copy
+    }
+    private var calendarChoices:[CalendarChoice] {
+        var options=[CalendarChoice(id:"local",name:"Dayline",provider:"Local")]+store.sources
+        for id in rule.calendarIDs where !options.contains(where:{$0.id==id}) {
+            options.append(CalendarChoice(id:id,name:"Unavailable calendar",provider:String(id.prefix(6))))
+        }
+        return options
     }
     @ViewBuilder var calendar:some View {
         Picker("Calendar",selection:$rule.scope) {
@@ -223,46 +294,29 @@ struct RoutineEditor:View {
             Text("Work calendar").tag("work")
             ForEach(WorkStatus.allCases,id:\.self) { status in Text("Work · "+status.label).tag(status.scope) }
             Text("All calendars").tag("all")
-            Text("Choose device calendar").tag("source")
+            Text("Choose calendars").tag("source")
             Text("Dayline only").tag("local")
             ForEach(["Personal","Work","Health"],id:\.self) { Text("Dayline · "+$0) }
         }
         if rule.scope == "work" || rule.workStatus != nil { Text(store.work?.label ?? "Waiting for work calendar setup.").foregroundStyle(.secondary) }
         if rule.scope == "source" {
-            Picker("Source",selection:$rule.sourceID) {
-                Text("Choose").tag(String?.none)
-                ForEach(store.sources) { Text($0.label).tag(Optional($0.id)) }
+            ForEach(calendarChoices) { source in
+                Toggle(source.id=="local" ? "Dayline":source.label,isOn:Binding(get:{
+                    rule.calendarIDs.contains(source.id)
+                },set:{ on in
+                    rule.sourceIDs=on ? rule.calendarIDs+[source.id]:rule.calendarIDs.filter{$0 != source.id}
+                }))
             }
+            if rule.calendarIDs.isEmpty {Text("Select one or more calendars.").font(.footnote).foregroundStyle(.secondary)}
         }
         Toggle("Include all-day events",isOn:$rule.allDay)
-        if rule.allDay { DatePicker("On first day",selection:time,displayedComponents:.hourAndMinute) }
+        if rule.allDay {
+            DatePicker("First day reference time",selection:time,displayedComponents:.hourAndMinute)
+            Text("All-day events have no start time. Intervals use this time on the first day only.").font(.footnote).foregroundStyle(.secondary)
+        }
     }
     @ViewBuilder var timing:some View {
-        if rule.trigger.timed {
-            HStack {
-                TextField("0",text:$amount).keyboardType(.numberPad).frame(minWidth:50).accessibilityLabel("Offset")
-                Picker("Unit",selection:$hours) {
-                    Text("Minutes").tag(false)
-                    Text("Hours").tag(true)
-                }.labelsHidden()
-                Picker("Direction",selection:$after) {
-                    Text("Before").tag(false)
-                    Text("After").tag(true)
-                }.labelsHidden()
-            }
-            ScrollView(.horizontal) {
-                HStack {
-                    ForEach([0,5,10,15,30,60,120,1440],id:\.self) { n in
-                        Button(n == 0 ? "On time":n < 60 ? "\(n)m":"\(n/60)h") {
-                            after = false
-                            hours = n >= 60
-                            amount = "\(hours ? n/60:n)"
-                        }.buttonStyle(.bordered)
-                    }
-                }
-            }.scrollIndicators(.hidden)
-            Text("Choose up to 30 days. Add another workflow for a second alert.").font(.footnote).foregroundStyle(.secondary)
-        }
+        if rule.trigger.timed { IntervalFields(rows:$rows) }
         if rule.trigger == .clock { DatePicker("Run at",selection:time,displayedComponents:.hourAndMinute) }
         if rule.trigger != .manual {
             HStack {
@@ -296,9 +350,13 @@ struct RoutineEditor:View {
                     }
                     if rule.trigger.timed || rule.trigger == .complete {
                         TextField("Title contains (optional)",text:$rule.keyword)
+                        Text("Match part of a title, ignoring capitalization. Leave blank to allow any title.").font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                if rule.trigger != .manual { Section("Timing") { timing } }
+                if rule.trigger != .manual { Section("Timing") {
+                    timing
+                    if rule.days.isEmpty {Text("No days selected. This workflow will not run.").font(.footnote).foregroundStyle(.orange)}
+                } }
                 Section("Action") {
                     Picker("Do",selection:$rule.action) {
                         ForEach(Effect.allCases.filter { (rule.trigger == .manual || ![Effect.link,.shortcut].contains($0)) && (rule.trigger != .focus || $0 != .timer) },id:\.self) { Text($0.rawValue) }
@@ -306,12 +364,15 @@ struct RoutineEditor:View {
                     if rule.action == .timer {
                         Stepper("Focus for \(rule.minutes) min",value:$rule.minutes,in:1...180)
                     } else {
-                        TextField(rule.action == .shortcut ? "Exact shortcut name":rule.action == .link ? "Public HTTPS address":"Message or content",text:$rule.text,axis:.vertical)
+                        TextField(rule.action == .shortcut ? "Exact shortcut name":rule.action == .link ? "Public HTTPS address":rule.action == .alarm ? "Alarm message (defaults to workflow name)":"Message or content",text:$rule.text,axis:.vertical)
                         if rule.trigger.timed || rule.trigger == .complete {
-                            Toggle("Include matching title",isOn:$rule.includeTitle)
+                            Toggle("Append matching title to message",isOn:$rule.includeTitle)
                         }
                         if rule.action == .alarm && (rule.trigger.timed || rule.trigger == .clock) {
-                            Stepper("\(rule.repeats) sounds, 1 minute apart",value:$rule.repeats,in:1...5)
+                            Stepper(rule.repeats == 1 ? "No repeat attempts":"\(rule.repeats) attempts, 1 min apart",value:$rule.repeats,in:1...5)
+                        }
+                        if rule.action == .alarm && rule.repeats>1 && (rule.trigger.timed || rule.trigger == .clock) {
+                            Text("Dismiss to cancel repeat attempts for this interval. Other intervals still ring.").font(.footnote).foregroundStyle(.secondary)
                         }
                         if rule.action == .notify { Toggle("Sound",isOn:$rule.sound) }
                     }
@@ -321,7 +382,7 @@ struct RoutineEditor:View {
                     AlarmDevices(targets:$rule.targets,existing:wasAlarm)
                 }
                 Section {
-                    if valid && rule.enabled, let next = store.preview([prepared]).first {
+                    if rule.trigger != .manual && rule.days.isEmpty {Text("No scheduled runs")} else if valid && rule.enabled, let next = store.preview([prepared]).first {
                         LabeledContent("Next run",value:next.date.formatted(date:.abbreviated,time:.shortened))
                     } else if !rule.enabled {
                         Text("Paused").foregroundStyle(.secondary)
@@ -341,10 +402,7 @@ struct RoutineEditor:View {
                 ToolbarItem(placement:.confirmationAction) { Button("Save") { store.saveRoutine(prepared);onSave();dismiss() }.disabled(!valid) }
             }
             .onAppear {
-                guard amount.isEmpty else { return }
-                after = rule.offset > 0
-                hours = rule.offset != 0 && rule.offset % 60 == 0
-                amount = "\(abs(rule.offset)/(hours ? 60:1))"
+                if rows.isEmpty {rows=([rule.offset]+(rule.extraOffsets ?? [])).map(IntervalDraft.init)}
             }
             .confirmationDialog("Delete this workflow?",isPresented:$remove,titleVisibility:.visible) {
                 Button("Delete",role:.destructive) { store.change { $0.routines?.removeAll { $0.id == rule.id } };dismiss() }
@@ -388,7 +446,7 @@ struct WorkPreferences:View {
             Section {
                 AlarmAccess()
                 if store.work==nil { Text("Select your work calendar first to schedule alarms.") }
-                Text("Choose 5 or 30 minutes before the start, or set a custom time. Add an alarm for each lead time. Each can have its own weekdays, message, repeats and title filter.").font(.footnote).foregroundStyle(.secondary)
+                Text("Use Add interval for multiple alerts on the same event. Create separate workflows for different weekdays, messages, sounds or title filters.").font(.footnote).foregroundStyle(.secondary)
             } footer:{
                 Text("Reopen Dayline to refresh changes and upcoming alarms.")
             }

@@ -87,7 +87,7 @@ extension Store {
                 let id=alarmID(run,owner:owner)
                 let tone=Ringtone.lookup(run.tone)
                 // Re-register pre-upgrade alarms with the explicit dismissal action.
-                let signature=digest("explicit-dismiss-v1|"+run.body+"|"+tone.id)
+                let signature=digest("alarm-audio-v2|"+run.body+"|"+tone.id)
                 if !current.contains(id) || UserDefaults.standard.string(forKey:"body."+id.uuidString) != signature {
                     if current.contains(id) { try manager.cancel(id:id) }
                     let dismiss=AlarmButton(text:"Dismiss everywhere",textColor:.white,systemImageName:"checkmark.circle.fill")

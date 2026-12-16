@@ -76,6 +76,8 @@ enum SyncFailure:Error { case invalid, rejected, full, unavailable, stale }
 private struct WireRule:Codable {
     var id,name,trigger,action,scope,clock,body,priority,keyword:String
     var eventID,sourceID:String?
+    var extraOffsets:[Int]?
+    var sourceIDs:[String]?
     var tone:String?
     var targets:[String]?
     var offset,repeats,minutes:Int
@@ -84,7 +86,7 @@ private struct WireRule:Codable {
     init(_ r:Routine){
         id=r.id; name=r.name; trigger=String(describing:r.trigger); action=String(describing:r.action)
         scope=r.scope; clock=r.clock; body=r.text; priority=r.priority; keyword=r.keyword
-        tone=r.tone; targets=r.targets; eventID=r.eventID; sourceID=r.sourceID
+        extraOffsets=r.extraOffsets; sourceIDs=r.sourceIDs; tone=r.tone; targets=r.targets; eventID=r.eventID; sourceID=r.sourceID
         offset=r.offset; repeats=r.repeats; minutes=r.minutes
         enabled=r.enabled; includeTitle=r.includeTitle; allDay=r.allDay; sound=r.sound
         days=r.days.map { $0-1 }
@@ -93,11 +95,12 @@ private struct WireRule:Codable {
         guard let signal=Signal.allCases.first(where:{String(describing:$0)==trigger}),
               let effect=Effect.allCases.first(where:{String(describing:$0)==action}),
               (-43200...43200).contains(offset), (1...5).contains(repeats), (1...180).contains(minutes),
+              extraOffsets?.allSatisfy({(-43200...43200).contains($0)}) != false,
               days.allSatisfy({(0...6).contains($0)}),
               ![Effect.link,.shortcut].contains(effect) || signal == .manual else { throw SyncFailure.invalid }
         return Routine(id:id,name:name,trigger:signal,action:effect,scope:scope,offset:offset,clock:clock,text:body,
             priority:priority,days:days.map{$0+1},minutes:minutes,keyword:keyword,includeTitle:includeTitle,
-            allDay:allDay,enabled:enabled,sound:sound,repeats:repeats,eventID:eventID,sourceID:sourceID,tone:tone,targets:targets)
+            allDay:allDay,enabled:enabled,sound:sound,repeats:repeats,eventID:eventID,sourceID:sourceID,extraOffsets:extraOffsets,sourceIDs:sourceIDs,tone:tone,targets:targets)
     }
 }
 private struct WireTimer:Codable {

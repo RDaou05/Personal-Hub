@@ -107,3 +107,18 @@ test('Work status alarms stack and follow source and availability changes',()=>{
   assert.equal(make(rules,[block],'another').length,0)
   assert.equal(make(rules,[{...meeting,title:'Busy preparing slides'}]).length,0)
 })
+
+test('one workflow matches several calendars with independent intervals and can save no days',()=>{
+  const rule={...base,scope:'source',sourceID:'work-id',sourceIDs:['work-id','other','local'],keyword:'review',
+    action:'alarm',offset:-10,extraOffsets:[-5,10,-5],repeats:1}
+  const runs=make([rule])
+  assert.deepEqual(runs.map(x=>x.due),[-10,-5,10].map(n=>start+n*60000))
+  assert.equal(new Set(runs.map(x=>x.key)).size,3)
+  assert.equal(make([rule],[{...meeting,calendarID:'other'}]).length,3)
+  assert.equal(make([rule],[{...meeting,source:null,calendarID:null}]).length,3)
+  assert.equal(make([rule],[{...meeting,calendarID:'unselected'}]).length,0)
+  assert.equal(make([{...rule,days:[]}]).length,0)
+  const overlap=make([{...rule,extraOffsets:[-8],repeats:3}])
+  assert.deepEqual(overlap.map(x=>JSON.parse(x.key)[2]),[0,1,0,1,2])
+  assert.equal(new Set(overlap.map(x=>x.due)).size,5)
+})

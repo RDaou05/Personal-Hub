@@ -1,13 +1,20 @@
 import library from '../iPhone/Dayline/Tones/ringtones.json' with {type:'json'}
 import {button,icon,esc,time} from './ui.mjs'
 
-export const toneFor=id=>library.find(t=>t.id===id)||library[0]
+const levels={'':'Normal','-loud':'Loud','-max':'Max'}
+export function toneFor(id){
+  const track=library.find(t=>Object.keys(levels).some(s=>t.id+s===id))||library[0]
+  const level=Object.keys(levels).find(s=>track.id+s===id)||''
+  return {...track,id:track.id+level,base:track.id,level}
+}
 export function tonePicker(id){
   const tone=toneFor(id)
   const groups=[...new Set(library.map(t=>t.group))]
   return '<div class="choose-tone" data-part="tone"><label>Ringtone<select name="tone">'+groups.map(g=>
-    '<optgroup label="'+g+'">'+library.filter(t=>t.group===g).map(t=>'<option value="'+t.id+'" '+(tone===t?'selected':'')+'>'+esc(t.name)+'</option>').join('')+'</optgroup>').join('')+
-    '</select></label>'+button('previewTone','Preview ringtone',icon('Play',16)+' Preview','secondary')+'</div>'
+    '<optgroup label="'+g+'">'+library.filter(t=>t.group===g).map(t=>'<option value="'+t.id+'" '+(tone.base===t.id?'selected':'')+'>'+esc(t.name)+'</option>').join('')+'</optgroup>').join('')+
+    '</select></label><label>Intensity<select name="intensity">'+Object.entries(levels).map(([v,label])=>
+      '<option value="'+v+'" '+(tone.level===v?'selected':'')+'>'+label+'</option>').join('')+
+    '</select></label>'+button('previewTone','Preview ringtone',icon('Play',16)+' Preview','secondary')+'<small>Previews play quietly. Alarm volume also depends on your device.</small></div>'
 }
 
 // A new playback request always invalidates an in-flight decode, including on dismissal.

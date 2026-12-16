@@ -2,7 +2,7 @@ import {availabilityTypes,workHex,workStatus,key,week,shift,monthDates,progress,
 import {kinds,colors,icon,esc,button,tool,add,fmt,fullDate,short,time,nowTime,countdown,pill,initials,header,openView,empty} from './ui.mjs'
 import {tonePicker,toneFor} from './chimes.mjs'
 import {timerView} from './focus.mjs'
-import {signals,effects,recipes,describeRule,accepts,calendarSignal} from './model.mjs'
+import {signals,effects,recipes,calendarIDs,describeRule,accepts,calendarSignal} from './model.mjs'
 
 const tabs=['Overview',...Object.values(kinds),'Workflows']
 const navLink=(n,active)=>button('go:'+n,n,icon(n)+'<span>'+n+'</span>',active===n?'selected':'')
@@ -487,7 +487,7 @@ function connections({sync,remote,sources=[],automation={},feeds={},publisher,cl
       <p>${selected?countLabel(count,'work event')+' in range.':automation.work?'Waiting for the selected calendar.':'The Work filter is inactive until you select a calendar.'} Use Work only in Calendar to check the selection.</p>
       <div class="work-colors">
         <div class="preference"><h3>Colors &amp; alarms</h3>${button('resetWorkColors','Restore default colors','Reset colors','secondary mini')}</div>
-        <p>Select a color to change every matching event. Add a separate alarm for each lead time. Alarms use your selected work calendar.</p>
+        <p>Select a color to change every matching event. Use Add interval to set several alerts per event. Alarms use your selected work calendar.</p>
         ${Object.entries(availabilityTypes).map(([type,[name]])=>{
           const alarms=(automation.rules||[]).filter(r=>r.scope==='work.'+type&&r.action==='alarm'&&calendarSignal(r.trigger))
           const count=new Set(remote.filter(x=>workStatus(x,automation.work)===type).map(x=>x.eventKey||x.id)).size
@@ -579,40 +579,52 @@ export function page(state){
   return (['Calendar','Notes','Reminders','Workflows'].includes(view)?'':introduction(s))+renderers[view](s)
 }
 
+export function intervalRow(offset){
+  const hours=offset&&offset%60===0
+  return `      <div class="lead">
+        <label>Offset<input name="amount" type="number" value="${Math.abs(offset)/(hours?60:1)}" min="0" max="43200" required></label>
+        <label>Unit<select name="unit"><option value="1">Minutes</option><option value="60" ${hours?'selected':''}>Hours</option></select></label>
+        <label>Direction<select name="direction"><option value="-1">Before</option><option value="1" ${offset>0?'selected':''}>After</option></select></label>
+        <button type="button" class="secondary mini" aria-label="Remove interval" data-remove-interval>×</button>
+      </div>
+`
+}
+
 export function workflowForm(r,state){
   const select=(key,label,entries)=>`<label>${label}<select name="${key}">${Object.entries(entries).map(([v,t])=>
     `<option value="${esc(v)}" ${v===r[key]?'selected':''}>${esc(t)}</option>`).join('')}</select></label>`
   const check=(key,label)=>`<label class="choice"><input type="checkbox" name="${key}" ${r[key]?'checked':''}>${label}</label>`
-  const scope={work:'Work calendar',...Object.fromEntries(Object.entries(availabilityTypes).map(([id,[name]])=>['work.'+id,'Work · '+name])),all:'All calendars',source:'Choose device calendar',local:'Dayline only',Personal:'Dayline · Personal',Work:'Dayline · Work',Health:'Dayline · Health'}
+  const scope={work:'Work calendar',...Object.fromEntries(Object.entries(availabilityTypes).map(([id,[name]])=>['work.'+id,'Work · '+name])),all:'All calendars',source:'Choose calendars',local:'Dayline only',Personal:'Dayline · Personal',Work:'Dayline · Work',Health:'Dayline · Health'}
   if(r.eventID)scope.event='This occurrence'
-  const hours=r.offset&&r.offset%60===0
+  const selected=calendarIDs(r)
+  const sources=[{id:'local',name:'Dayline'},...state.sources]
+  for(const id of selected)if(!sources.some(c=>c.id===id))sources.push({id,name:'Unavailable calendar · '+id.slice(0,6)})
   const active=state.automation.rules.some(x=>x.id===r.id)
   return `<form id="workflow-form">
     <label>Workflow name<input name="name" value="${esc(r.name)}" maxlength="90" required></label>
     <div class="pair">${select('trigger','When',signals)}${select('action','Action',r.action==='shortcut'?{...effects,shortcut:'Apple Shortcut · iPhone'}:effects)}</div>
     <div data-part="event">${select('scope','Calendar',scope)}
       <small data-part="work">${esc(state.sources.find(c=>c.id===state.automation.work)?.name||'Waiting for work calendar setup in Connections.')}</small>
-      <label data-part="source">Source<select name="sourceID">${sourceOptions(state.sources,r.sourceID)}</select></label>
+      <fieldset data-part="source" class="workflow-sources"><legend>Match any selected calendar</legend>
+        ${sources.map(c=>`<label class="choice"><input type="checkbox" name="sourceID" value="${esc(c.id)}" ${selected.includes(c.id)?'checked':''}>${esc(c.provider?sourceLabel(c):c.name)}</label>`).join('')}
+      </fieldset>
       ${check('allDay','Include all-day events')}</div>
     <div data-part="task">${select('priority','Priority',{Any:'Any',High:'High',Medium:'Medium',Low:'Low'})}</div>
-    <label data-part="match">Title contains<input name="keyword" value="${esc(r.keyword)}" placeholder="Optional"></label>
+    <label data-part="match">Title contains · optional, ignores capitalization<input name="keyword" value="${esc(r.keyword)}" placeholder="Optional"></label>
     <div data-part="timed">
-      <div class="lead">
-        <label>Offset<input name="amount" type="number" value="${Math.abs(r.offset)/(hours?60:1)}" min="0" max="43200" required></label>
-        <label>Unit<select name="unit"><option value="1">Minutes</option><option value="60" ${hours?'selected':''}>Hours</option></select></label>
-        <label>Direction<select name="direction"><option value="-1">Before</option><option value="1" ${r.offset>0?'selected':''}>After</option></select></label>
-      </div>
+      <div class="interval-list">${[r.offset,...(r.extraOffsets||[])].map(intervalRow).join('')}</div>
+      <button type="button" class="secondary mini" id="add-interval">+ Add interval</button>
       <div class="presets">${[0,5,10,15,30,60,120,1440].map(n=>button('offset:'+n,n+' minutes before',!n?'On time':n<60?n+'m':n/60+'h','secondary mini')).join('')}</div>
-      <small>Up to 30 days. Add another rule for each additional alert.</small>
+      <small>Presets change the last interval. Each interval runs separately, up to 30 days before or after.</small>
     </div>
-    <label data-part="time">Run time (first day for all-day events)<input name="clock" type="time" required value="${esc(r.clock)}"></label>
+    <label data-part="time"><span id="clock-label">Run time</span><input name="clock" type="time" required value="${esc(r.clock)}"></label>
     <div class="days" data-part="days">${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map((label,i)=>`<label><input name="days" type="checkbox" value="${(i+1)%7}" ${r.days.includes((i+1)%7)?'checked':''}><span>${label}</span></label>`).join('')}</div>
     <label data-part="text"><span id="content-label">Message or content</span><textarea name="body" rows="2" maxlength="2000">${esc(r.body)}</textarea></label>
-    <div data-part="privacy">${check('includeTitle','Include matching title in output')}</div>
+    <div data-part="privacy">${check('includeTitle','Append the event or task title to the message')}</div>
     <label data-part="minutes">Focus length in minutes<input name="minutes" type="number" min="1" max="180" required value="${r.minutes}"></label>
     ${tonePicker(r.tone)}
     ${devicePicker(state,r,active&&r.action==='alarm')}
-    <label data-part="repeats">Alarm bursts, one minute apart<input name="repeats" type="number" min="1" max="5" required value="${r.repeats}"></label>
+    <label data-part="repeats">Attempts per interval, including the first<input name="repeats" type="number" min="1" max="5" required value="${r.repeats}"><small>Retry every minute until dismissed or the next interval begins.</small></label>
     <div class="flex">${check('enabled','Enabled')}<div data-part="sound">${check('sound','Play sound')}</div></div>
     <small id="plan-preview"></small>
     <div class="actions">${active?button('deleteRule:'+r.id,'Delete workflow','Delete','danger'):''}<button class="primary">Save workflow</button></div>
