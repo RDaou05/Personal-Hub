@@ -1,5 +1,6 @@
-import {key,week,shift,monthDates,progress,summary,eventStyle,duration,remaining} from './model.mjs'
+import {availabilityTypes,workHex,workStatus,key,week,shift,monthDates,progress,summary,eventStyle,duration,remaining} from './model.mjs'
 import {kinds,colors,icon,esc,button,tool,add,fmt,fullDate,short,time,nowTime,countdown,pill,initials,header,openView,empty} from './ui.mjs'
+import {tonePicker,toneFor} from './chimes.mjs'
 import {timerView} from './focus.mjs'
 import {signals,effects,recipes,describeRule,accepts,calendarSignal} from './model.mjs'
 
@@ -379,7 +380,20 @@ function notesPage({notes,compact,noteMode=compact?'List':'Editor',noteId,drafts
   </div>`
 }
 
-function alarms(list){
+function deviceRows(state,targets){
+  const devices=state.devices||{}
+  return [...new Set([...Object.keys(devices),...(targets||[])])].map(id=>{
+    const here=id===state.publisher
+    const label=esc(devices[id]||'Unavailable device')
+    const check=targets?('<input type="checkbox" name="target" value="'+esc(id)+'" '+(targets.includes(id)?'checked':'')+'>'):''
+    return '<label class="device-row">'+icon(devices[id]==='iPhone'?'Bell':'Clock',17)+'<span>'+label+' · '+esc(id.slice(0,4).toUpperCase())+'</span>'+(here?'<small>This device</small>':'')+check+'</label>'
+  }).join('')
+}
+export function devicePicker(state,record,existing){
+  const targets=record.targets??(existing?Object.keys(state.devices||{}):[state.publisher].filter(Boolean))
+  return '<fieldset class="alarm-targets" data-part="targets"><legend>Ring on</legend>'+deviceRows(state,targets)+'<small>Open Dayline with sync enabled on another device to list it here.</small></fieldset>'
+}
+function alarms(list,state){
   const ticks=Array.from({length:60},(_,i)=>`<path d="M100 7v${i%5?4:9}" transform="rotate(${i*6} 100 100)" stroke="${i%5?'#545657':'#c9cccf'}"/>`).join('')
   const clock=`<svg class="analog" viewBox="0 0 200 200">${ticks}
     <g stroke-linecap="round" stroke="#edf0f1" stroke-width="5">
@@ -387,13 +401,13 @@ function alarms(list){
       <path id="second" d="M100 119V16" stroke="var(--lime)" stroke-width="2"/>
     </g><circle cx="100" cy="100" r="4" fill="var(--lime)"/></svg>`
   return `<div class="alarm-layout">
-    <section class="clock-face">${clock}<h2 id="clock">${nowTime()}</h2><small>${fullDate(key())}</small></section>
+    <div><section class="clock-face">${clock}<h2 id="clock">${nowTime()}</h2><small>${fullDate(key())}</small></section><section class="alarm-devices"><h3>My devices</h3>${deviceRows(state)}<small>Open Dayline on each device to sync it.</small></section></div>
     <section>${header('Alarms','My alarms',button('sound','Test sound',icon('Volume',16)+'Test sound','secondary mini'))}
       ${list.length?list.map(x=>`<div class="alarm-row">
-        ${button('edit:'+x.id,x.title,`<b>${time(x.time)}</b><span><strong>${esc(x.title)}</strong><small>${x.repeat} · ${x.on?'Next '+short(key(new Date(x.next))):'Off'}</small></span>`,'alarm-info')}
+        ${button('edit:'+x.id,x.title,`<b>${time(x.time)}</b><span><strong>${esc(x.title)}</strong><small>${x.repeat} · ${toneFor(x.tone).name} · ${x.on?'Next '+short(key(new Date(x.next))):'Off'}</small></span>`,'alarm-info')}
         ${button('toggle:'+x.id,(x.on?'Disable ':'Enable ')+x.title,'<i></i>','switch '+(x.on?'on':''))}
       </div>`).join(''):empty('No alarms yet','Alarms')}
-      <p class="footnote">Keep this tab open and your device awake. Your browser may limit sound or delay alerts in the background.</p>
+      <p class="footnote">Keep Dayline running and your computer awake. Dismiss an alarm to silence it on connected devices.</p>
     </section></div>`
 }
 
@@ -440,17 +454,27 @@ function sourceOptions(sources,current){
   return '<option value="">Choose calendar</option>'+sources.map(c=>
     `<option value="${esc(c.id)}" ${current===c.id?'selected':''}>${esc(sourceLabel(c))}</option>`).join('')
 }
-function connections({sync,remote,sources=[],automation={}}){
+function connections({sync,remote,sources=[],automation={},feeds={},publisher,cloudEnabled,workColors}){
   const selected=sources.find(c=>c.id===automation.work)
   const count=new Set(remote.filter(x=>x.calendarID===automation.work).map(x=>x.eventKey)).size
   return `<div class="connections-grid">
     <section>
       ${header('Calendar','Calendars on this Mac')}
       ${pill(sync)}<p>Read events from accounts already set up in macOS Calendar, including Apple, Google and shared calendars. This includes hidden calendars, from two months ago through the next year.</p>
-      <p>Dayline checks for changes every five minutes while the tab is open. Events stay in this tab until you reload or stop reading. Dayline never writes to your calendars.</p>
+      <p>Dayline checks for changes every five minutes while the tab is open. Only calendars you select below sync to your account. Dayline never writes to your calendars.</p>
       <details><summary>How to enable the bridge</summary><p>Run <code>node server.mjs --calendar</code> locally. Select Read calendars and allow access in the macOS prompt. EventKit requires full calendar permission to read events.</p></details>
       <div class="flex">${button('sync','Read calendars',icon('Connections',17)+'Read calendars','primary')}
-      ${remote.length||sync!=='Off'?button('stop','Stop reading','Stop and clear','secondary'):''}</div>
+      ${sync!=='Off'?button('stop','Stop local reads','Stop local reads','secondary'):''}</div>
+      <h3>Calendar sync</h3>
+      <p>Choose which calendars to copy to your Dayline account. Your devices receive calendar names, providers, event titles and times. Share only calendars you’re allowed to copy.</p>
+      ${!cloudEnabled?'<p>Resume account sync in Settings first.</p>':''}
+      ${sources.length?sources.map(c=>{
+        const feed=feeds[c.id]
+        const detail=feed?(publisher===feed.publisher?(sync==='Off'?'Updates stopped here':'From this device'):'From another device'):'Local only'
+        return `<div class="preference"><span>${esc(sourceLabel(c))}<br><small>${detail}</small></span>
+          ${cloudEnabled?button('shareCalendar:'+c.id,(feed?'Remove cloud copy of ':'Sync ')+c.name,feed?'Remove cloud copy':'Sync calendar','secondary mini'):''}</div>`
+      }).join(''):'<small>Read calendars above to select one. Synced calendars also appear here automatically.</small>'}
+      <p>Stopping local reads keeps the last synced copy. Remove the cloud copy to stop sharing across devices.</p>
     </section>
     <section>
       ${header('Work','Teams & Outlook')}
@@ -461,6 +485,22 @@ function connections({sync,remote,sources=[],automation={}}){
       </ol>
       <label>Work calendar<select id="work-calendar" ${sources.length?'':'disabled'}>${sourceOptions(sources,automation.work)}</select></label>
       <p>${selected?countLabel(count,'work event')+' in range.':automation.work?'Waiting for the selected calendar.':'The Work filter is inactive until you select a calendar.'} Use Work only in Calendar to check the selection.</p>
+      <div class="work-colors">
+        <div class="preference"><h3>Colors &amp; alarms</h3>${button('resetWorkColors','Restore default colors','Reset colors','secondary mini')}</div>
+        <p>Select a color to change every matching event. Add a separate alarm for each lead time. Alarms use your selected work calendar.</p>
+        ${Object.entries(availabilityTypes).map(([type,[name]])=>{
+          const alarms=(automation.rules||[]).filter(r=>r.scope==='work.'+type&&r.action==='alarm'&&calendarSignal(r.trigger))
+          const count=new Set(remote.filter(x=>workStatus(x,automation.work)===type).map(x=>x.eventKey||x.id)).size
+          return `<div class="work-type">
+            <div class="preference"><input type="color" data-work-color="${type}" aria-label="${name} color" value="${workHex(workColors,type)}">
+              <span>${name} <small>${count}</small></span>
+              ${selected?button('workAlarm:'+type,'Add alarm for '+name,icon('Plus',14)+' Alarm','secondary mini'):''}
+            </div>
+            ${alarms.map(r=>button('rule:'+r.id,r.name,icon('Alarms',15)+esc((r.enabled?'':'Paused · ')+describeRule(r))+icon('Right',14),'type-alarm')).join('')}
+          </div>`
+        }).join('')}
+        ${!selected?'<small>Choose a work calendar above to enable alarms by type.</small>':''}
+      </div>
       ${button('go:Workflows','Manage workflows',icon('Workflows',17)+'Manage workflows','secondary')}
     </section>
   </div>`
@@ -502,9 +542,8 @@ function workflowsPage({automation,sources=[],planned=[],flowTab='My workflows',
         <h2>Work calendar</h2>
         ${button('go:Connections','Set up work calendar',icon('Connections',16)+esc(work?sourceLabel(work):'Teams & Outlook')+icon('Right',14),'source-link')}
         <h2>Desktop notifications</h2>
-        <small>${esc(permission||'Off')}</small>
-        ${button('notifications','Desktop notifications',automation?.notifications?'Turn off':'Enable notifications','secondary mini')}
-        <p>Keep Dayline open and your device awake. Notification permission is specific to this browser.</p>
+        ${globalThis.daylineNative?.remind?'<p>Reminders chime once. Allow Dayline in system notification settings to see banners.</p>':
+        '<small>'+esc(permission||'Off')+'</small>'+button('notifications','Desktop notifications',automation?.notifications?'Turn off':'Enable notifications','secondary mini')+'<p>Keep Dayline open and your device awake. Notification permission is specific to this browser.</p>'}
         ${button('sound','Test sound',icon('Volume',16)+'Test sound','secondary mini')}
       </div>
     </aside>
@@ -532,11 +571,11 @@ export function page(state){
   const {items,remote,view}=state
   const list=k=>items.filter(x=>x.kind===k)
   const s={...state,goals:list('Goal'),
-    events:[...list('Event'),...remote].sort((a,b)=>a.time.localeCompare(b.time)),
+    events:[...list('Event'),...remote.map(x=>({...x,workType:workStatus(x,state.automation?.work)}))].sort((a,b)=>a.time.localeCompare(b.time)),
     reminders:list('Reminder').sort((a,b)=>Number(!!a.done)-Number(!!b.done)||a.date.localeCompare(b.date)),
     notes:list('Note').sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned))}
   const renderers={Overview:overview,Calendar:calendar,Settings:settings,Connections:connections,Reminders:taskPage,Workflows:workflowsPage,
-    Notes:notesPage,Goals:()=>goalPage(s.goals,items),Alarms:()=>alarms(list('Alarm'))}
+    Notes:notesPage,Goals:()=>goalPage(s.goals,items),Alarms:()=>alarms(list('Alarm'),state)}
   return (['Calendar','Notes','Reminders','Workflows'].includes(view)?'':introduction(s))+renderers[view](s)
 }
 
@@ -544,7 +583,7 @@ export function workflowForm(r,state){
   const select=(key,label,entries)=>`<label>${label}<select name="${key}">${Object.entries(entries).map(([v,t])=>
     `<option value="${esc(v)}" ${v===r[key]?'selected':''}>${esc(t)}</option>`).join('')}</select></label>`
   const check=(key,label)=>`<label class="choice"><input type="checkbox" name="${key}" ${r[key]?'checked':''}>${label}</label>`
-  const scope={work:'Work calendar',all:'All calendars',source:'Choose device calendar',local:'Dayline only',Personal:'Dayline · Personal',Work:'Dayline · Work',Health:'Dayline · Health'}
+  const scope={work:'Work calendar',...Object.fromEntries(Object.entries(availabilityTypes).map(([id,[name]])=>['work.'+id,'Work · '+name])),all:'All calendars',source:'Choose device calendar',local:'Dayline only',Personal:'Dayline · Personal',Work:'Dayline · Work',Health:'Dayline · Health'}
   if(r.eventID)scope.event='This occurrence'
   const hours=r.offset&&r.offset%60===0
   const active=state.automation.rules.some(x=>x.id===r.id)
@@ -571,6 +610,8 @@ export function workflowForm(r,state){
     <label data-part="text"><span id="content-label">Message or content</span><textarea name="body" rows="2" maxlength="2000">${esc(r.body)}</textarea></label>
     <div data-part="privacy">${check('includeTitle','Include matching title in output')}</div>
     <label data-part="minutes">Focus length in minutes<input name="minutes" type="number" min="1" max="180" required value="${r.minutes}"></label>
+    ${tonePicker(r.tone)}
+    ${devicePicker(state,r,active&&r.action==='alarm')}
     <label data-part="repeats">Alarm bursts, one minute apart<input name="repeats" type="number" min="1" max="5" required value="${r.repeats}"></label>
     <div class="flex">${check('enabled','Enabled')}<div data-part="sound">${check('sound','Play sound')}</div></div>
     <small id="plan-preview"></small>

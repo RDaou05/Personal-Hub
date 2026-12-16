@@ -1,7 +1,39 @@
 import Foundation
 import CryptoKit
 
+// One independently replaceable, read-only calendar per account source.
+struct CalendarFeed: Codable, Equatable {
+    struct Row: Codable, Equatable {
+        var eventKey,title,date,time,end:String
+        var starts,ends:Double
+        var availability:String?
+    }
+    var id,name,provider,publisher:String
+    var events:[Row]
+
+    init(_ source:CalendarChoice,items:[Item],publisher:String) {
+        id=source.id; name=source.name; provider=source.provider; self.publisher=publisher
+        var seen=Set<String>()
+        events=items.compactMap { item -> Row? in
+            guard item.calendarID==source.id,let key=item.eventKey,let date=item.date,
+                  let start=item.starts,let end=item.ends,seen.insert(key+date).inserted else { return nil }
+            return Row(eventKey:key,title:String(item.title.unicodeScalars.prefix(500)),date:date,
+                       time:item.time ?? "",end:item.end ?? "",starts:start,ends:end,availability:item.availability)
+        }.sorted { ($0.date,$0.eventKey) < ($1.date,$1.eventKey) }
+    }
+    var source:CalendarChoice { CalendarChoice(id:id,name:name,provider:provider) }
+    var items:[Item] {
+        events.map { row in
+            Item(id:row.eventKey+row.date,kind:.event,title:row.title,date:row.date,
+                 time:row.time.isEmpty ? nil:row.time,end:row.end.isEmpty ? nil:row.end,
+                 source:name,calendarID:id,eventKey:row.eventKey,starts:row.starts,ends:row.ends,availability:row.availability)
+        }
+    }
+}
+
 struct DeviceState: Codable {
+    var feeds:[String:CalendarFeed]?
+    var calendarPublisher:String?
     var workspace: Workspace
     var timer = Focus()
     var alerts = false
@@ -12,6 +44,11 @@ struct DeviceState: Codable {
     var taskOrder:String?
     var noteMode:String?
     var workOnly:Bool?
+    var devices:[String:String]?
+    var stops:[String:Double]?
+    var fires:[String:Double]?
+    var workRinging:Bool?
+    var workColors:[String:String]?
     var calendarMode:String?
     var cloudActive:Bool?
     var cursor:SyncCursor?
@@ -24,7 +61,7 @@ struct SyncCursor:Codable {
 }
 
 struct SyncRequest:Encodable {
-    let schema=2
+    let schema=5
     var full=false
     let revision:Int
     let changes:[String:String]
@@ -39,13 +76,15 @@ enum SyncFailure:Error { case invalid, rejected, full, unavailable, stale }
 private struct WireRule:Codable {
     var id,name,trigger,action,scope,clock,body,priority,keyword:String
     var eventID,sourceID:String?
+    var tone:String?
+    var targets:[String]?
     var offset,repeats,minutes:Int
     var enabled,includeTitle,allDay,sound:Bool
     var days:[Int]
     init(_ r:Routine){
         id=r.id; name=r.name; trigger=String(describing:r.trigger); action=String(describing:r.action)
         scope=r.scope; clock=r.clock; body=r.text; priority=r.priority; keyword=r.keyword
-        eventID=r.eventID; sourceID=r.sourceID
+        tone=r.tone; targets=r.targets; eventID=r.eventID; sourceID=r.sourceID
         offset=r.offset; repeats=r.repeats; minutes=r.minutes
         enabled=r.enabled; includeTitle=r.includeTitle; allDay=r.allDay; sound=r.sound
         days=r.days.map { $0-1 }
@@ -58,7 +97,7 @@ private struct WireRule:Codable {
               ![Effect.link,.shortcut].contains(effect) || signal == .manual else { throw SyncFailure.invalid }
         return Routine(id:id,name:name,trigger:signal,action:effect,scope:scope,offset:offset,clock:clock,text:body,
             priority:priority,days:days.map{$0+1},minutes:minutes,keyword:keyword,includeTitle:includeTitle,
-            allDay:allDay,enabled:enabled,sound:sound,repeats:repeats,eventID:eventID,sourceID:sourceID)
+            allDay:allDay,enabled:enabled,sound:sound,repeats:repeats,eventID:eventID,sourceID:sourceID,tone:tone,targets:targets)
     }
 }
 private struct WireTimer:Codable {
@@ -77,9 +116,14 @@ enum SyncRecords {
                         "compact":json(prefs.compact),"work":json(state.workCalendar ?? ""),
                         "workOnly":json(state.workOnly ?? false),"calendarMode":json(state.calendarMode ?? "Month"),
                         "timer":json(WireTimer(minutes:timer.minutes,left:timer.left,end:timer.end?.milliseconds.rounded() ?? 0))]
+        for (id,label) in state.devices ?? [:] { values["d:"+id]=try json(label) }
+        for (id,at) in state.stops ?? [:] { values["s:"+id]=try json(at) }
+        for (id,at) in state.fires ?? [:] { values["f:"+id]=try json(at) }
+        if let colors=state.workColors { values["workColors"]=try json(colors) }
         if let code=state.shortcut { values["shortcut"]=try json(code) }
         if let order=state.taskOrder { values["taskOrder"]=try json(order) }
         if let mode=state.noteMode { values["noteMode"]=try json(mode) }
+        for feed in (state.feeds ?? [:]).values { values["c:"+feed.id]=try json(feed) }
         for var item in state.workspace.personal.items {
             item.sample=nil
             values["i:"+item.id]=try json(item)
@@ -100,6 +144,7 @@ enum SyncRecords {
     }
     static func decode(_ values:Map,into state:DeviceState) throws -> DeviceState {
         var next=state
+        next.feeds=[:]; next.devices=[:]; next.stops=[:]; next.fires=[:]
         let decoder=JSONDecoder()
         var items=[Item](),rules=[Routine]()
         for (k,raw) in values {
@@ -113,6 +158,7 @@ enum SyncRecords {
             case "shortcut": next.shortcut=try read(String.self)
             case "taskOrder": next.taskOrder=try read(String.self)
             case "noteMode": next.noteMode=try read(String.self)
+            case "workColors": next.workColors=try read([String:String].self)
             case "workOnly": next.workOnly=try read(Bool.self)
             case "calendarMode": next.calendarMode=try read(String.self)
             case "work":
@@ -122,7 +168,14 @@ enum SyncRecords {
                 let timer=try read(WireTimer.self)
                 next.timer=Focus(minutes:timer.minutes,left:timer.left,end:timer.end>0 ? Date(milliseconds:timer.end):nil)
             default:
-                if k.hasPrefix("i:"){
+                if k.hasPrefix("d:"){ next.devices?[String(k.dropFirst(2))]=try read(String.self) }
+                else if k.hasPrefix("s:"){ next.stops?[String(k.dropFirst(2))]=try read(Double.self) }
+                else if k.hasPrefix("f:"){ next.fires?[String(k.dropFirst(2))]=try read(Double.self) }
+                else if k.hasPrefix("c:"){
+                    let feed=try read(CalendarFeed.self)
+                    guard "c:"+feed.id==k else { throw SyncFailure.invalid }
+                    next.feeds?[feed.id]=feed
+                } else if k.hasPrefix("i:"){
                     let item=try read(Item.self)
                     guard "i:"+item.id==k,item.problem==nil,item.sample != true else { throw SyncFailure.invalid }
                     items.append(item)

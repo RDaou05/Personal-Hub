@@ -1,9 +1,10 @@
-const {app,BrowserWindow,Menu,Tray,nativeImage,ipcMain,shell,dialog}=require('electron')
+const {Notification,app,BrowserWindow,Menu,Tray,nativeImage,ipcMain,shell,dialog}=require('electron')
 const path=require('node:path')
 const {pathToFileURL}=require('node:url')
 const {once}=require('node:events')
 const base='http://127.0.0.1:4173'
 const root=app.isPackaged?path.join(process.resourcesPath,'hub'):path.resolve(__dirname,'..')
+if(process.platform==='win32')app.setAppUserModelId('local.dayline.desktop')
 const mac=process.platform==='darwin'
 const smoke=process.argv.includes('--dayline-smoke')
 let win,tray,quitting=false,readyUpdate=false
@@ -70,7 +71,7 @@ async function start(){
   if(!mac){Menu.setApplicationMenu(null);tray.on('click',show)}
   win=new BrowserWindow({width:1360,height:890,minWidth:840,minHeight:600,show:false,
     backgroundColor:'#101113',title:'Dayline',icon,autoHideMenuBar:!mac,
-    webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false,
+    webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false,autoplayPolicy:'no-user-gesture-required',
       preload:path.join(__dirname,'preload.cjs')}})
   if(!mac)win.setMenu(null)
   win.on('close',event=>{
@@ -90,6 +91,18 @@ async function start(){
     if(!trusted(event)||typeof ticket!=='string'||!/^[-_a-zA-Z0-9]{43}$/.test(ticket))throw Error('Invalid sign-in')
     return shell.openExternal(base+'/auth/launch?ticket='+ticket)
   })
+  ipcMain.on('dayline:remind',(event,body)=>{
+    if(!trusted(event)||typeof body!=='string'||!Notification.isSupported())return
+    const note=new Notification({title:'Dayline · Reminder',body:body.slice(0,500),silent:true})
+    note.on('click',show)
+    note.show()
+  })
+  ipcMain.on('dayline:ringing',(event,active)=>{
+    if(!trusted(event))return
+    win.setAlwaysOnTop(active===true)
+    if(active===true)show()
+  })
+  web.on('did-start-loading',()=>win.setAlwaysOnTop(false))
   ipcMain.on('dayline:focus',event=>{if(trusted(event))show()})
   await win.loadURL(base+'/')
   show()

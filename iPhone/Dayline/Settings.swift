@@ -32,6 +32,19 @@ struct SettingsScreen:View {
             Section {
                 NavigationLink("Siri & Shortcuts") {
                     List {
+                        Section("Capture a note") {
+                            SiriTipView(intent:AddDaylineNote())
+                            Text("Say “Siri, Dayline note.” Pause for the question, then say “Wash the dishes.”")
+                            Text("If Siri can’t find the app, open Shortcuts below and run Take a note in Dayline once. You can also add the shortcut to the Action button.")
+                                .foregroundStyle(.secondary)
+                        }
+                        Section("Add a task with Siri") {
+                            SiriTipView(intent:AddDaylineTask())
+                            Text("1. Say “Siri, Dayline task” and wait for the question.")
+                            Text("2. Say “Clean dishes at 5 PM.”")
+                            Text("Siri listens for a shortcut name first. If Siri misses it, say “Siri, run Ask Dayline” and wait before dictating the whole request.")
+                                .foregroundStyle(.secondary)
+                        }
                         Section("Ask Dayline") {
                             SiriTipView(intent:AskDayline())
                             Text("Say “Ask Dayline”, then tell Siri what you need in your own words. You’ll see a preview before anything changes.")
@@ -78,23 +91,23 @@ struct SettingsScreen:View {
                 }
             }
             Section {
-                NavigationLink("Teams & work calendar") { WorkCalendar() }
+                NavigationLink("Calendar sync & work calendar") { WorkCalendar() }
                 LabeledContent("Calendar",value:store.calendarStatus)
                 if store.device.calendars {
                     Button("Refresh events") { store.refreshCalendars() }
-                    Button("Stop reading and clear events",role:.destructive) { store.disableCalendars() }
+                    Button("Stop local reads",role:.destructive) { store.disableCalendars() }
                 } else {
                     Button("Read iPhone calendars") { calendarPrompt = true }
                 }
             } header: { Text("Connections") } footer: {
-                Text("Read-only display of iCloud, Google and other calendars set up on this iPhone. Events refresh while the app is open and stay out of backups.")
+                Text("Read-only display of iCloud, Google and other calendars set up on this iPhone. Choose calendars to sync in Calendar sync & work calendar. Other calendars stay local.")
             }
             Section {
                 LabeledContent("Notifications",value:store.notificationStatus)
                 if store.device.alerts { Button("Stop notifications") { store.disableAlerts() } }
                 else { Button("Enable notifications") { Task { await store.enableAlerts() } } }
             } footer: {
-                Text("Optional local notifications for workflows, timed reminders, alarms and focus sessions. These can be delayed or silenced by iOS. Up to 60 upcoming triggers are scheduled.")
+                Text("Optional local notifications for workflows, timed reminders and focus sessions. These can be delayed or silenced by iOS. Up to 60 upcoming triggers are scheduled.")
             }
             Section {
                 Button("Import Dayline file") { importing = true }

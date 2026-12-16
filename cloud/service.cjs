@@ -33,8 +33,8 @@ async function exchange(input,owner){
     }catch(e){if(e.name!=='NoSuchKey')throw e}
     if(input.revision>current.revision)return response(409)
     const next=merge(current,input)
-    const reply=snapshot(next,input.revision,input.full===true)
-    if(reply.values&&input.schema!==2){
+    const reply=snapshot(next,input.revision,input.full===true,input.schema)
+    if(reply.values&&![2,3,4,5].includes(input.schema)){
       delete reply.values.shortcut
       delete reply.values.taskOrder
       delete reply.values.noteMode

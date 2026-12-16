@@ -8,7 +8,9 @@ func opaque(_ key:String) -> String {
 
 let store = EKEventStore()
 let permission = DispatchSemaphore(value: 0)
-if #available(macOS 14, *) {
+if CommandLine.arguments.contains("--authorized-only") {
+    permission.signal()
+} else if #available(macOS 14, *) {
     store.requestFullAccessToEvents { _, _ in permission.signal() }
 } else {
     store.requestAccess(to: .event) { _, _ in permission.signal() }
@@ -49,6 +51,14 @@ let calendars = available.map { c in
 }
 var rows = [[String:Any]]()
 for event in store.events(matching: predicate) where event.status != .canceled {
+    let availability:String
+    switch event.availability {
+    case .busy: availability="busy"
+    case .free: availability="free"
+    case .tentative: availability="tentative"
+    case .unavailable: availability="away"
+    default: availability="unknown"
+    }
     let calendarID = sourceKey(event.calendar)
     let occurrence = event.hasRecurrenceRules || event.isDetached ? (event.occurrenceDate ?? event.startDate).timeIntervalSince1970 : 0
     let old = opaque("\(opaque(event.calendar.calendarIdentifier))|\(event.eventIdentifier ?? event.calendarItemIdentifier)|\(occurrence)")
@@ -61,7 +71,7 @@ for event in store.events(matching: predicate) where event.status != .canceled {
         rows.append(["title":event.title ?? "Busy", "date":date.string(from: day),
                      "time":event.isAllDay ? "" : time.string(from: max(event.startDate, day)),
                      "end":event.isAllDay || event.endDate >= next ? "" : time.string(from: event.endDate),
-                     "source":event.calendar.title, "kind":"Event","calendarID":calendarID,"eventKey":eventKey,
+                     "source":event.calendar.title, "kind":"Event","availability":availability,"calendarID":calendarID,"eventKey":eventKey,
                      "starts":event.startDate.timeIntervalSince1970*1000,"ends":event.endDate.timeIntervalSince1970*1000])
         day = next
     } while day < event.endDate && day < end

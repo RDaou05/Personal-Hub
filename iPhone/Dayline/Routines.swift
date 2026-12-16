@@ -58,6 +58,8 @@ struct Routine:Identifiable,Codable,Equatable {
     var repeats = 3
     var eventID:String?
     var sourceID:String?
+    var tone:String?
+    var targets:[String]?
 
     static var templates:[Routine] { [
         Routine(name:"Meeting heads-up", trigger:.start, action:.notify, scope:"work", offset:-15, clock:"09:00", text:"Get ready for your meeting"),
@@ -94,6 +96,7 @@ struct Routine:Identifiable,Codable,Equatable {
     static func event(_ item:Item) -> Routine {
         Routine(name:"Event reminder",trigger:.start,action:.notify,scope:"event",text:"Upcoming event",allDay:item.time == nil,eventID:item.eventKey ?? item.id)
     }
+    var workStatus:WorkStatus? { WorkStatus.allCases.first { $0.scope==scope } }
     var description:String {
         var parts = [trigger.rawValue]
         if trigger.timed {
@@ -101,7 +104,7 @@ struct Routine:Identifiable,Codable,Equatable {
             let amount = n % 60 == 0 ? "\(n/60)h" : "\(n)m"
             parts.append(offset == 0 ? "On time" : amount + (offset < 0 ? " before":" after"))
         }
-        if trigger.event { parts.append(["event":"One event","all":"All calendars","work":"Work calendar","source":"Selected calendar","local":"Dayline"][scope] ?? scope) }
+        if trigger.event { parts.append(workStatus.map{"Work · "+$0.label} ?? ["event":"One event","all":"All calendars","work":"Work calendar","source":"Selected calendar","local":"Dayline"][scope] ?? scope) }
         if trigger == .clock { parts.append(Day.clock(clock)) }
         parts.append(action.rawValue)
         return parts.joined(separator:" · ")
@@ -110,6 +113,9 @@ struct Routine:Identifiable,Codable,Equatable {
         guard x.sample != true, keyword.isEmpty || x.title.localizedCaseInsensitiveContains(keyword) else { return false }
         if trigger.event {
             guard x.kind == .event, allDay || !(x.time ?? "").isEmpty else { return false }
+            if let workStatus {
+                return work != nil && x.calendarID==work && WorkStatus.resolve(x,work:work)==workStatus
+            }
             switch scope {
             case "work": return work != nil && x.calendarID == work
             case "source": return sourceID != nil && x.calendarID == sourceID
@@ -186,5 +192,55 @@ enum RoutinePlan {
             }
         }
         return runs.values.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }
+    }
+}
+
+struct AlarmOccurrence:Equatable {
+    let key:String
+    let date:Date
+    let tone:String?
+    let body:String
+    init(_ item:Item,_ date:Date){
+        key="i.\(item.id).\(Int(date.timeIntervalSince1970))"
+        self.date=date
+        tone=item.tone
+        body=item.title
+    }
+    init(_ run:Run){
+        key="r.\(run.routine.id).\(run.key).\(Int(run.date.timeIntervalSince1970)-60*run.sequence)"
+        date=run.date
+        tone=run.routine.tone
+        body=run.body
+    }
+    static func queue(_ state:DeviceState,runs:[Run],now:Date)->[AlarmOccurrence] {
+        var result=runs.filter{$0.routine.action == .alarm && state.routes($0.routine.targets) && $0.date > now}.map(AlarmOccurrence.init)
+        for item in state.workspace.list(.alarm) where item.enabled && item.sample != true && state.routes(item.targets) {
+            guard let next=item.next else {continue}
+            var date=Date(milliseconds:next)
+            for _ in 0..<30 {
+                if date>now {result.append(AlarmOccurrence(item,date))}
+                guard item.recurrence != "Once",let later=item.nextAlarm(after:max(now,date)) else {break}
+                date=later
+            }
+        }
+        return Array(result.filter{state.stops?[$0.key]==nil}.sorted{$0.date<$1.date}.prefix(30))
+    }
+}
+
+extension DeviceState {
+    func routes(_ targets:[String]?)->Bool { targets?.contains(calendarPublisher ?? "") ?? true }
+    func destinations(_ selection:[String]?,existing:Bool)->[String] {
+        selection ?? (existing ? (devices ?? [:]).keys.sorted():[calendarPublisher].compactMap{$0})
+    }
+    mutating func registerPhone(){
+        if calendarPublisher==nil {calendarPublisher=UUID().uuidString}
+        devices=(devices ?? [:]).merging([calendarPublisher!:"iPhone"]){_,new in new}
+    }
+    mutating func signal(_ key:String,stop:Bool=false,now:Date = .now) {
+        let ms=now.milliseconds.rounded()
+        stops=(stops ?? [:]).filter{ms-$0.value<172800000}
+        fires=(fires ?? [:]).filter{ms-$0.value<120000}
+        if stop { stops?[key]=ms }
+        else if stops?[key]==nil && fires?[key]==nil {fires?[key]=ms}
     }
 }

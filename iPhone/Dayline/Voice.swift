@@ -31,8 +31,10 @@ struct AddDaylineNote:AppIntent {
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
         let store=try await workspace()
         var item=Item.draft(.note,day:.now)
-        item.title=String(text.prefix(65))
-        item.body=text
+        let content=DaylineRequest.noteText(text) ?? text.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !content.isEmpty else { throw $text.needsValueError("What would you like to save?") }
+        item.title=String(content.prefix(65))
+        item.body=content
         try saveVoice(item,in:store)
         return .result(dialog:"Note saved.")
     }
@@ -45,21 +47,20 @@ struct AddDaylineTask:AppIntent {
     @Parameter(title:"Due") var due:Date?
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
         let store=try await workspace()
-        let detector=try NSDataDetector(types:NSTextCheckingResult.CheckingType.date.rawValue)
-        let match=detector.firstMatch(in:text,range:NSRange(text.startIndex...,in:text))
-        let date=due ?? match?.date
+        let parsed=DaylineRequest.task(text,allowAnswer:true)
+        guard let title=due == nil ? parsed?.title : text.trimmingCharacters(in:.whitespacesAndNewlines), !title.isEmpty else {
+            throw $text.needsValueError("What’s the task? Try clean dishes at 5 PM.")
+        }
+        let date=due ?? parsed?.start
         var item=Item.draft(.reminder,day:date ?? .now)
-        item.title=text
+        item.title=title
         if let date {
+            guard date > .now else { throw $text.needsValueError("Please include a future time.") }
             item.time=Day.time(date)
-            if due == nil, let match,let range=Range(match.range,in:text) {
-                let label=text.replacingCharacters(in:range,with:"").trimmingCharacters(in:.whitespacesAndNewlines)
-                if !label.isEmpty { item.title=label }
-            }
         }
         try saveVoice(item,in:store)
         let when=date?.formatted(date:.abbreviated,time:.shortened) ?? "today, without an alert"
-        return .result(dialog:"Reminder saved for \(when).")
+        return .result(dialog:"Saved \(title) for \(when).")
     }
 }
 struct AddDaylineEvent:AppIntent {
@@ -127,8 +128,27 @@ struct DaylineFocus:AppIntent {
 struct DaylineShortcuts:AppShortcutsProvider {
     static var appShortcuts:[AppShortcut] {
         AppShortcut(intent:AskDayline(),phrases:["Ask \(.applicationName)","Tell \(.applicationName)","Talk to \(.applicationName)","Quick capture in \(.applicationName)","Plan my day with \(.applicationName)","Use \(.applicationName)","\(.applicationName) assistant","Add something to \(.applicationName)"],shortTitle:"Ask Dayline",systemImageName:"waveform")
-        AppShortcut(intent:AddDaylineNote(),phrases:["Take a note in \(.applicationName)","Note in \(.applicationName)","Write this down in \(.applicationName)"],shortTitle:"Take a note",systemImageName:"note.text")
-        AppShortcut(intent:AddDaylineTask(),phrases:["Remind me in \(.applicationName)","Add a task in \(.applicationName)","New reminder in \(.applicationName)"],shortTitle:"Add task",systemImageName:"checkmark.circle")
+        AppShortcut(intent:AddDaylineNote(),phrases:[
+            "\(.applicationName) note",
+            "Ask \(.applicationName) to take a note",
+            "Take a note in \(.applicationName)",
+            "Take a note on \(.applicationName)",
+            "Save a note in \(.applicationName)",
+            "Note in \(.applicationName)",
+            "Write this down in \(.applicationName)"
+        ],shortTitle:"Take a note",systemImageName:"note.text")
+        AppShortcut(intent:AddDaylineTask(),phrases:[
+            "\(.applicationName) task",
+            "On \(.applicationName) set a task",
+            "In \(.applicationName) set a task",
+            "Set a task in \(.applicationName)",
+            "Set a task on \(.applicationName)",
+            "Add a task in \(.applicationName)",
+            "Add a task to \(.applicationName)",
+            "Create a task in \(.applicationName)",
+            "Remind me in \(.applicationName)",
+            "New reminder in \(.applicationName)"
+        ],shortTitle:"Add task",systemImageName:"checkmark.circle")
         AppShortcut(intent:AddDaylineEvent(),phrases:["Schedule in \(.applicationName)","Add an event in \(.applicationName)","Add to my \(.applicationName) calendar"],shortTitle:"Add event",systemImageName:"calendar")
         AppShortcut(intent:AddDaylineGoal(),phrases:["New goal in \(.applicationName)","Create a goal in \(.applicationName)"],shortTitle:"Create goal",systemImageName:"target")
         AppShortcut(intent:UpdateDaylineGoal(),phrases:["Update my goal in \(.applicationName)","Log progress in \(.applicationName)","Change my \(.applicationName) goal"],shortTitle:"Update goal",systemImageName:"chart.bar")

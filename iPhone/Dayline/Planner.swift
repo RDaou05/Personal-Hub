@@ -56,6 +56,9 @@ struct EventRow:View {
     let item:Item
     let last:Bool
     var look:(Color,String) {
+        if let status=WorkStatus(rawValue:item.availability ?? ""), item.source != nil {
+            return (status.tint(item.color),status.glyph)
+        }
         if item.source != nil { return (.sky,"calendar") }
         if item.category == "Health" { return (.lime,"dumbbell") }
         if item.category == "Personal" { return (.apricot,"person.2") }
@@ -86,7 +89,7 @@ struct EventRow:View {
                 let duration = start.flatMap { s in end.map { e in
                     Duration.seconds(e.timeIntervalSince(s)).formatted(.units(allowed:[.hours,.minutes],width:.abbreviated))
                 }}
-                Text([item.source ?? item.category,duration].compactMap{$0}.joined(separator:"  ·  "))
+                Text([item.source ?? item.category,item.availability.flatMap{WorkStatus(rawValue:$0)?.label}.flatMap{$0.lowercased()==item.title.lowercased() ? nil:$0},duration].compactMap{$0}.joined(separator:"  ·  "))
                     .font(.caption).foregroundStyle(Color.muted).lineLimit(1)
             }
             Spacer(minLength:0)
@@ -220,7 +223,7 @@ struct MonthGrid:View {
                             .foregroundStyle(active ? Color.ink:other ? Color(white:0.49):Day.calendar.isDateInToday(day) ? Color.lime:.white)
                         HStack(spacing:2) {
                             ForEach(events.prefix(3)) { x in
-                                Circle().fill(active ? Color.ink:EventRow(item:x,last:true).look.0).frame(width:4,height:4)
+                                Circle().fill(active && x.availability==nil ? Color.ink:EventRow(item:x,last:true).look.0).frame(width:4,height:4)
                             }
                         }.frame(height:4)
                     }.frame(maxWidth:.infinity,minHeight:44)

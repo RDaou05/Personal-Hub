@@ -88,11 +88,14 @@ struct Item: Identifiable, Codable, Hashable {
     var eventKey:String?
     var starts:Double?
     var ends:Double?
+    var tone:String?
+    var targets:[String]?
+    var availability:String?
 
     enum CodingKeys: String, CodingKey {
         case id,kind,title,date,time,end,category,priority,done,goal,body,pinned,color,mode,value,target,icon,on,next,alertAt,sample,source
         case recurrence = "repeat"
-        case calendarID,eventKey,starts,ends
+        case calendarID,eventKey,starts,ends,availability,tone,targets
     }
     static func draft(_ kind:Kind, day:Date) -> Item {
         let key = Day.key(day)
@@ -136,7 +139,7 @@ struct Item: Identifiable, Codable, Hashable {
     }
     var problem: String? {
         if title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { return "Enter a title." }
-        if id.isEmpty || id.count > 256 || source != nil || calendarID != nil || eventKey != nil || starts != nil || ends != nil { return "Invalid local record." }
+        if id.isEmpty || id.count > 256 || source != nil || calendarID != nil || eventKey != nil || starts != nil || ends != nil || availability != nil { return "Invalid local record." }
         if [.event,.reminder,.note].contains(kind) && Day.date(date) == nil { return "Choose a valid date." }
         for t in [time,end].compactMap({$0}) where !t.isEmpty {
             guard let d = Day.date("2026-01-15",at:t), Day.time(d) == t else { return "Invalid time." }
@@ -287,19 +290,43 @@ struct AlertPlan {
             if x.kind == .reminder, !x.complete, let ms = x.alertAt {
                 once(Date(milliseconds:ms),"task-"+x.id,"Reminder",x.title)
             }
-            guard x.kind == .alarm, x.enabled, let ms = x.next else { continue }
-            let date = Date(milliseconds:ms)
-            if x.recurrence == "Once" {
-                once(date,"alarm-"+x.id,"Alarm",x.title)
-            } else {
-                let days = x.recurrence == "Weekdays" ? [2,3,4,5,6] : [0]
-                for day in days {
-                    var parts = Day.calendar.dateComponents([.hour,.minute],from:date)
-                    if day != 0 { parts.weekday = day }
-                    result.append(AlertPlan(id:"alarm-\(day)-"+x.id,kind:"Alarm",title:x.title,components:parts,repeats:true))
-                }
-            }
         }
         return result
+    }
+}
+
+enum WorkStatus:String,CaseIterable {
+    case busy,tentative,away,free,elsewhere,unknown
+    var scope:String { "work."+rawValue }
+    var label:String {
+        switch self {
+        case .elsewhere: return "Working elsewhere"
+        case .unknown: return "Other"
+        default: return rawValue.capitalized
+        }
+    }
+    var hex:String {
+        switch self {
+        case .busy: return "#ff8d95"
+        case .free: return "#75e4ac"
+        case .away: return "#bb9aff"
+        case .tentative: return "#ffc46b"
+        case .elsewhere: return "#6ed9e3"
+        case .unknown: return "#83c3ff"
+        }
+    }
+    static func resolve(_ item:Item,work:String?) -> WorkStatus? {
+        guard let id=item.calendarID,item.source != nil,work==nil || work==id else {return nil}
+        let title=item.title.lowercased().split(whereSeparator:{" -_".contains($0)}).joined(separator:" ")
+        switch title {
+        case "busy":
+            if work != nil,let specific=WorkStatus(rawValue:item.availability ?? ""),specific != .unknown {return specific}
+            return .busy
+        case "free": return .free
+        case "away","out of office","out of the office","oof","ooo","unavailable": return .away
+        case "tentative": return .tentative
+        case "working elsewhere","working remotely": return .elsewhere
+        default: return work==nil ? nil:WorkStatus(rawValue:item.availability ?? "") ?? .unknown
+        }
     }
 }

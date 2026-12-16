@@ -95,3 +95,15 @@ test('A calendar refresh just before a tick preserves only matching, unconsumed 
   assert.deepEqual(refresh([meeting],[]),[])
   assert.deepEqual(refresh([{...meeting,starts:start-10000}],pending),[])
 })
+
+test('Work status alarms stack and follow source and availability changes',()=>{
+  const rules=[30,5].map(n=>({...base,id:'busy'+n,scope:'work.busy',action:'alarm',offset:-n,repeats:1}))
+  const block={...meeting,title:'Busy',availability:'busy'}
+  assert.deepEqual(make(rules,[block]).map(r=>r.due),[start-1800000,start-300000])
+  for(const title of ['Tentative','Out of Office','Away','Free','Working elsewhere']){
+    assert.equal(make(rules,[{...block,title}]).length,0)
+  }
+  assert.equal(make(rules,[{...block,availability:'free'}]).length,0)
+  assert.equal(make(rules,[block],'another').length,0)
+  assert.equal(make(rules,[{...meeting,title:'Busy preparing slides'}]).length,0)
+})

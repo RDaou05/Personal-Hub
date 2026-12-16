@@ -74,6 +74,7 @@ struct Editor:View {
             }
         case .alarm:
             DatePicker("Time",selection:clock(\.time),displayedComponents:.hourAndMinute).datePickerStyle(.wheel)
+            ToneLink(tone:$item.tone)
             selection("Repeat",\.recurrence,["Once","Daily","Weekdays"])
             Toggle("Enabled",isOn:Binding(get:{item.enabled},set:{item.on=$0}))
         }
@@ -84,6 +85,7 @@ struct Editor:View {
                 if let source = item.source {
                     Section("Read only · "+source) {
                         Text(item.title)
+                        if let status=WorkStatus(rawValue:item.availability ?? "") { Label(status.label,systemImage:status.glyph).foregroundStyle(status.tint(item.color)) }
                         Text(item.date ?? "")
                         Text(Day.clock(item.time)+(item.end.map{" – "+Day.clock($0)} ?? ""))
                     }
@@ -92,7 +94,8 @@ struct Editor:View {
                         TextField("Title",text:$item.title,axis:.vertical).font(.headline)
                         controls
                     }
-                    if !store.device.alerts && (item.kind == .alarm || (item.kind == .reminder && item.deadline != nil)) {
+                    if item.kind == .alarm { AlarmDevices(targets:$item.targets,existing:existing) }
+                    if !store.device.alerts && item.kind == .reminder && item.deadline != nil {
                         Text("Enable notifications in Library → Settings & transfer for alerts outside Dayline.").font(.footnote).foregroundStyle(.secondary)
                     }
                     if let error { Text(error).foregroundStyle(.red) }
@@ -125,7 +128,12 @@ struct Editor:View {
                         Button("Save") {
                             if let problem = item.problem { error = problem; return }
                             let completed = item.kind == .reminder && item.complete && store.reminders.first(where: { $0.id == item.id })?.complete == false
-                            item.prepare()
+                            let old=store.data.items.first{$0.id==item.id}
+                            if item.kind == .alarm {
+                                item.targets=store.device.destinations(item.targets,existing:existing)
+                                if item.targets?.isEmpty==true { error="Select a device.";return }
+                            }
+                            if item.kind != .alarm || !item.enabled || old?.enabled != true || old?.time != item.time || old?.recurrence != item.recurrence {item.prepare()}
                             store.put(item)
                             if completed { store.completed(item) }
                             if item.kind == .event { nav.day = Day.date(item.date) ?? .now }

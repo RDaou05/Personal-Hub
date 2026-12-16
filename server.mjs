@@ -15,15 +15,16 @@ const cloud=port===4173
 const account=cloud&&accounts(cloud)
 let glance
 const connections=cloud?"connect-src 'self' https://cognito-idp.us-east-1.amazonaws.com https://"+cloud.api+".execute-api.us-east-1.amazonaws.com wss://"+cloud.stream+".execute-api.us-east-1.amazonaws.com; ":""
-const assets={'/glance.mjs':'glance.mjs','/entry.mjs':'entry.mjs','/cloud.mjs':'cloud.mjs','/':'index.html','/style.css':'style.css','/app.js':'app.js','/model.mjs':'model.mjs','/ui.mjs':'ui.mjs','/focus.mjs':'focus.mjs','/views.mjs':'views.mjs','/icons.svg':'icons.svg'}
+const assets={'/chimes.mjs':'chimes.mjs','/glance.mjs':'glance.mjs','/entry.mjs':'entry.mjs','/cloud.mjs':'cloud.mjs','/':'index.html','/style.css':'style.css','/app.js':'app.js','/model.mjs':'model.mjs','/ui.mjs':'ui.mjs','/focus.mjs':'focus.mjs','/views.mjs':'views.mjs','/icons.svg':'icons.svg'}
 export const server=http.createServer(async(req,res)=>{
   const send=(status,type,body)=>{
     res.writeHead(status,{'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':connections+"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
     res.end(body)
   }
-  if(req.headers.host===host&&req.url==='/overlay'&&req.method==='POST'&&glance){
+  if(req.headers.host===host&&['/overlay','/overlay/live'].includes(req.url)&&req.method==='POST'&&glance){
     try{
-      const result=await glance.update(req,account)
+      const result=await glance.update(req,account,res)
+      if(result==='stream')return
       return send(result?200:403,'application/json',JSON.stringify(result||{}))
     }catch{return send(400,'application/json','{}')}
   }
@@ -35,11 +36,16 @@ export const server=http.createServer(async(req,res)=>{
   try{
     if(req.url==='/desktop-version')return send(200,'text/plain','dayline-electron-1')
     if(req.url==='/calendar'){
-      if(req.headers['x-dayline']!=='read')return send(403,'text/plain','Forbidden')
+      const refresh=req.headers['x-dayline']==='refresh'
+      if(!refresh&&req.headers['x-dayline']!=='read')return send(403,'text/plain','Forbidden')
       if(!enabled)return send(200,'application/json','{"disabled":true}')
       if(!account||!await account.authorized(req))return send(401,'application/json','{"error":"Sign in required"}')
-      const {stdout}=await run(native?fileURLToPath(new URL('./native/Calendar',import.meta.url)):'/usr/bin/swift',native?[]:['Calendar.swift'],{cwd:import.meta.dirname,timeout:90000,maxBuffer:16000000})
+      const {stdout}=await run(native?fileURLToPath(new URL('./native/Calendar',import.meta.url)):'/usr/bin/swift',[...(native?[]:['Calendar.swift']),...(refresh?['--authorized-only']:[])],{cwd:import.meta.dirname,timeout:90000,maxBuffer:16000000})
       return send(200,'application/json',stdout)
+    }
+    if(req.url==='/iPhone/Dayline/Tones/ringtones.json'||/^\/tones\/Dayline(?:0[1-9]|[1-4]\d|50)\.wav$/.test(req.url)){
+      const file=req.url.split('/').pop()
+      return send(200,file.endsWith('.json')?'application/json':'audio/wav',await readFile(new URL('iPhone/Dayline/Tones/'+file,import.meta.url)))
     }
     if(req.url==='/horizon.svg')return send(200,'image/svg+xml',await readFile(new URL('iPhone/Dayline/Assets.xcassets/Horizon.imageset/Horizon.svg',import.meta.url)))
     const path=req.url.split('?')[0]

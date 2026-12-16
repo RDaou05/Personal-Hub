@@ -24,6 +24,10 @@ Sign in with the same Dayline account as on your desktop. Account controls are i
 
 Pull down from the top of any main tab to check for changes. Keep both apps open for immediate updates. Enable sync in Account & security if previously paused.
 
+For notes, say **“Siri, Dayline note”**, pause for the question, then say **“Wash the dishes.”** If Siri does not recognize the phrase, open Shortcuts and find **Dayline → Take a note** to test the action directly.
+
+For tasks, say **“Siri, Dayline task”**, pause for the question, then say **“Clean dishes at 5 PM.”** You can also start with “On Dayline, set a task” and pause. Siri decides whether to launch the shortcut before Dayline receives any text. A full request in the initial sentence may route to another app or fail to match. If the trigger is missing, open Dayline once, then open Shortcuts and look under App Shortcuts → Dayline. Try running Add task there.
+
 Say **“Siri, Ask Dayline”**, wait for the prompt, then say something like “Schedule lunch tomorrow at noon for 45 minutes” or “Give me 20 minutes to focus.” Check the confirmation before saving. Supported devices can interpret flexible wording using the on-device language model. Other devices use local English patterns. Siri controls the first invocation. For a personal trigger, save a custom shortcut with Dictate Text feeding Ask Dayline and name it with your preferred phrase.
 
 The seven App Shortcuts open Dayline and require device authentication and an unlocked Dayline session. Find spoken examples in **Library → Settings & transfer → Siri & Shortcuts**. Use the Shortcuts app to save specific inputs or a shorter custom phrase.
@@ -59,8 +63,9 @@ Files are plain text and can include private notes. Both apps exclude examples, 
 
 Both switches start off. Use **Library → Settings & transfer** when you want to enable them.
 
-- **Read iPhone calendars** requests EventKit access to events already available in the phone Calendar app, including configured iCloud and Google calendars. The iOS permission is full access. Dayline only reads. The view includes hidden calendars, from two months back through the coming year. It refreshes when the app becomes active, when iOS reports calendar changes while active and every five minutes of active use. Stopping clears the in-memory events. New Dayline events sync within your Dayline account and never write back to Calendar.
-- **Enable notifications** lets iOS deliver workflow notifications, timed reminders, focus completion and alarms outside the app. These are standard local notifications. They cannot guarantee a wake-up through Silent mode, Focus, or system delivery restrictions. While active, Dayline shows due alerts directly. The next 60 notification triggers are scheduled, with five weekly triggers for each weekday alarm. Return to the app to refresh the queue. Turning off notifications in Dayline cancels pending requests.
+- **Read iPhone calendars** requests EventKit access to events already available in the phone Calendar app, including configured iCloud and Google calendars. The iOS permission is full access. Dayline only reads. The view includes hidden calendars, from two months back through the coming year. It refreshes when the app becomes active, when iOS reports calendar changes while active and every five minutes of active use. Choose **Sync calendar** under **Calendar sync & work calendar** to publish a selected source to your Dayline account. Stopping local reads leaves synced feeds visible. Choose **Remove cloud copy** to remove the selected feed across devices. New Dayline events sync within your Dayline account and never write back to Calendar.
+- **[Work calendar colors and alarms](../WORKFLOWS.md#set-colors-and-alarms-by-availability)** lets you stack alarms by availability. On iOS 26 or later, enable **Ring with iPhone alarms** in **Library → Alarms** for regular and workflow alarms. Choose destinations in **Ring on**. See [device selection and dismissal](../WORKFLOWS.md#choose-where-alarms-ring).
+- **Enable notifications** lets iOS deliver workflow notifications, timed reminders and focus completion outside the app. These are standard local notifications. They cannot guarantee a wake-up through Silent mode, Focus, or system delivery restrictions. Dayline schedules up to 60 notification triggers separately from the next 30 system alarm occurrences. Return to the app to refresh the queue. Turning off notifications in Dayline cancels pending requests.
 
 ## Verification
 

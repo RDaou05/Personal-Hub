@@ -976,3 +976,45 @@ main.signed-out{min-height:100svh;display:grid;place-items:center;padding:30px 0
   .welcome{padding:26px 16px}
   .welcome p{margin-bottom:19px}
 }
+
+/* Work availability colors are scoped to calendar surfaces. */
+.availability-busy { --accent:var(--work-busy) }
+.availability-free { --accent:var(--work-free) }
+.availability-away { --accent:var(--work-away) }
+.availability-tentative { --accent:var(--work-tentative) }
+.availability-elsewhere { --accent:var(--work-elsewhere) }
+.availability-unknown { --accent:var(--work-unknown) }
+.work-colors { border-top:1px solid var(--line); padding:18px 0; margin:20px 0 8px }
+.work-colors h3 { flex:1; margin:0; font-size:17px }
+.work-type { border-bottom:1px solid var(--line); padding:10px 0 }
+.work-type input[type=color] { width:32px; height:32px; border:1px solid var(--line); border-radius:50%; overflow:hidden; padding:3px; cursor:pointer }
+.work-type input::-webkit-color-swatch-wrapper { padding:0 }
+.work-type input::-webkit-color-swatch { border:0; border-radius:50% }
+.work-type small { padding-left:6px; color:var(--muted) }
+.type-alarm { display:flex; gap:7px; text-align:left; margin:6px 0 0 36px; font-size:12px; padding:6px; color:var(--muted) }
+.type-alarm:hover { color:var(--lime) }
+
+.alarm-targets,.alarm-devices { min-width:0; padding:16px; border:1px solid var(--line); border-radius:18px; background:#17191d; margin:10px 0 }
+.alarm-targets legend,.alarm-devices h3 { font-size:14px; font-weight:600; margin:0; padding:0 4px }
+.alarm-devices .device-row,.alarm-targets .device-row { display:flex; align-items:center; gap:10px; min-height:46px; border-bottom:1px solid var(--line); font-size:14px }
+.device-row span { flex:1 }
+.device-row input[type=checkbox] { width:20px; height:20px; accent-color:var(--lime); cursor:pointer }
+.alarm-devices small,.alarm-targets small { display:block; color:var(--muted); margin:8px 0 0; font-size:12px }
+.choose-tone {display:flex;align-items:end;gap:12px}
+.choose-tone label {flex:1;min-width:0}
+.choose-tone button {display:flex;align-items:center;justify-content:center;gap:6px;height:43px;min-width:108px}
+#ring[open] {width:100vw;height:100dvh;max-width:none;max-height:none;padding:0;border:0;border-radius:0;background:#111321;color:#fff6e6;text-align:center;overflow:hidden;margin:0}
+#ring canvas {position:absolute;inset:0;width:100%;height:100%}
+.sun-clock {position:absolute;inset:16% 0 auto}
+.sun-date {text-transform:uppercase;letter-spacing:.22em;font-weight:550;font-size:clamp(11px,1.7vh,20px);color:#ffe6c6}
+.sun-time {display:flex;align-items:baseline;justify-content:center;gap:.12em;font-size:min(18vh,17vw);line-height:1;letter-spacing:-.065em;font-variant-numeric:tabular-nums;padding-top:1.6vh}
+.sun-time strong {font-weight:300}
+.sun-time span {font-size:.19em;letter-spacing:.015em;font-weight:500}
+.sun-controls {position:absolute;top:63%;bottom:0;width:100%;overflow:auto;padding:0 6vw 3vh}
+.sun-track {display:flex;justify-content:center;align-items:center;gap:8px;font-size:clamp(13px,1.8vh,18px);color:#ffcc92}
+#ring .sun-alert h2 {display:block;font-size:clamp(24px,4.8vh,58px);line-height:1.2;font-weight:500;letter-spacing:-.035em;margin:1.5vh auto 4vh;overflow-wrap:anywhere;max-height:11.8vh;overflow:auto}
+#ring .sun-stop {display:inline-flex;gap:10px;justify-content:center;align-items:center;color:#17121d;background:#ffe4b7;min-width:min(82vw,330px);height:clamp(54px,8.4vh,84px);border-radius:100px;font-size:20px;font-weight:600;margin-bottom:3vh}
+#ring .sun-stop:hover {background:#fff2d5;transform:translateY(-2px)}
+#ring .sun-stop:focus-visible {outline:3px solid #fff2d5;outline-offset:5px}
+@media (prefers-reduced-motion:no-preference){.sun-controls {animation:sun-in .5s ease-out}}
+@keyframes sun-in {from{opacity:0;transform:translateY(14px)}}

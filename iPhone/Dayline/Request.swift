@@ -11,28 +11,62 @@ struct DaylineRequest {
     var number:Int?
 
     // Extract dates from the original utterance, never from an invented timestamp.
-    static func date(in input:String) -> (Date?,String) {
+    static func date(in input:String, marker:String="") -> (Date?,String) {
         let input=input.replacingOccurrences(of:#"\bnoon\b"#,with:"12:00 PM",options:[.caseInsensitive,.regularExpression])
         if let r=input.range(of:#"\bin \d+ (?:minutes?|mins?|hours?|hrs?|days?)\b"#,options:[.regularExpression,.caseInsensitive]) {
             let phrase=input[r].lowercased()
             guard let value=Int(phrase.filter(\.isNumber)),(1...10000).contains(value) else {return(nil,input)}
             let unit:Calendar.Component=phrase.contains("day") ? .day:phrase.contains("h") ? .hour:.minute
-            return (Calendar.current.date(byAdding:unit,value:value,to:.now),input.replacingCharacters(in:r,with:""))
+            return (Calendar.current.date(byAdding:unit,value:value,to:.now),input.replacingCharacters(in:r,with:marker))
         }
         if let range=input.range(of:#"\b(?:today|tomorrow)(?: at)? 12:00 PM\b"#,options:[.regularExpression,.caseInsensitive]) {
             let calendar=Calendar.current
             let offset=input[range].lowercased().hasPrefix("tomorrow") ? 1:0
             if let day=calendar.date(byAdding:.day,value:offset,to:Date()) {
-                return (calendar.date(bySettingHour:12,minute:0,second:0,of:day),input.replacingCharacters(in:range,with:""))
+                return (calendar.date(bySettingHour:12,minute:0,second:0,of:day),input.replacingCharacters(in:range,with:marker))
             }
         }
         guard let detector=try? NSDataDetector(types:NSTextCheckingResult.CheckingType.date.rawValue),
               let match=detector.firstMatch(in:input,range:NSRange(input.startIndex...,in:input)),
               let range=Range(match.range,in:input) else {return (nil,input)}
-        return (match.date,String(input[..<range.lowerBound])+" "+String(input[range.upperBound...]))
+        return (match.date,input.replacingCharacters(in:range,with:" "+marker+" "))
+    }
+
+    // Siri may supply the entire request, or just the answer to the task prompt.
+    // Keep the time's position so we only remove words attached to it.
+    static func task(_ input:String, allowAnswer:Bool=false) -> DaylineRequest? {
+        let options:String.CompareOptions=[.regularExpression,.caseInsensitive]
+        let edges=CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn:":,.!?"))
+        var text=input.trimmingCharacters(in:edges)
+        func strip(_ pattern:String){
+            text=text.replacingOccurrences(of:pattern,with:" ",options:options).trimmingCharacters(in:edges)
+        }
+        strip(#"^(?:(?:please|hey siri|siri|can you|could you|would you|(?:on |in |using |ask |tell )?day\s?line)[, :]+)+"#)
+        strip(#"\s+(?:in|on|using) day\s?line$"#)
+        let prefix=#"^(?:remind me|don[’']t let me forget|(?:(?:add|make|set|create) (?:me )?(?:a )?(?:new )?|new )?(?:task|reminder|to-do|todo))\b"#
+        guard allowAnswer || text.range(of:prefix,options:options) != nil else { return nil }
+        strip(prefix)
+        guard !text.isEmpty,text.range(of:#"^(?:cancel|don[’']t|do not|never mind)\b"#,options:options)==nil else {return nil}
+        let (when,label)=date(in:text,marker:"\u{001F}")
+        if when != nil {
+            text=label
+            strip(#"\b(?:for|at|by|on)\s*\x1F|\x1F"#)
+        }
+        strip(#"^(?:to|called|named)\b"#)
+        strip(#"\s{2,}"#)
+        return text.isEmpty ? nil:Self(action:.reminder,title:text,start:when)
+    }
+
+    static func noteText(_ input:String) -> String? {
+        let phrase=#"^(?:(?:hey )?siri[, ]+)?(?:(?:ask|tell) day\s?line to |(?:in|on) day\s?line[, ]+)?(?:take|make|create|save|add|write) (?:a )?(?:new )?note\b(?: (?:in|on) day\s?line)?[, :]+(?:(?:to|that|saying)\s+)?"#
+        let text=input.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard let match=text.range(of:phrase,options:[.regularExpression,.caseInsensitive]) else {return nil}
+        let content=String(text[match.upperBound...]).trimmingCharacters(in:.whitespacesAndNewlines)
+        return content.isEmpty ? nil:content
     }
 
     static func fallback(_ input:String) -> DaylineRequest? {
+        if let note=noteText(input) {return Self(action:.note,title:note)}
         var text=input.trimmingCharacters(in:.whitespacesAndNewlines)
         func matches(_ pattern:String)->Bool { text.range(of:pattern,options:[.regularExpression,.caseInsensitive]) != nil }
         func strip(_ pattern:String){
@@ -50,13 +84,7 @@ struct DaylineRequest {
             strip(#"^(?:(?:make|save|create|add|take|write) (?:a )?(?:new )?note|note\b|jot(?: this)?(?: down)?|write (?:this )?down|remember that|capture)\b(?: (?:that|saying|to self))?"#)
             return text.isEmpty ? nil:Self(action:.note,title:text)
         }
-        if matches(#"\b(remind|reminder|task|to-do|todo|don't let me forget)\b"#) {
-            let (when,label)=date(in:text)
-            text=label
-            strip(#"^(?:remind me|(?:add|make|set|create) (?:me )?(?:a )?(?:new )?(?:reminder|task|to-do|todo)|task|reminder)\b\s*(?:to\b)?"#)
-            strip(#"\s+(?:at|on|by|for)$"#)
-            return text.isEmpty ? nil:Self(action:.reminder,title:text,start:when)
-        }
+        if let plan=task(text) { return plan }
         if matches(#"\bgoal\b|\bprogress\b"#) {
             guard let n=number() else {return nil}
             let action:Action
@@ -96,6 +124,9 @@ struct DaylineRequest {
     }
     static func interpret(_ input:String) async -> DaylineRequest? {
         guard input.count<=1500 else {return nil}
+        if let note=noteText(input) {return Self(action:.note,title:note)}
+        // Preserve explicit spoken reminder times even when the language model is available.
+        if let plan=task(input),plan.start != nil {return plan}
         #if canImport(FoundationModels)
         if #available(iOS 26.0,macOS 26.0,*), SystemLanguageModel.default.isAvailable {
             let session=LanguageModelSession(instructions:"""

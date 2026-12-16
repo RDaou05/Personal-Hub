@@ -4,6 +4,10 @@ const canonical=x=>JSON.stringify(x,(_,v)=>v&&typeof v==='object'&&!Array.isArra
   Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v)
 export function records(state){
   const result={}
+  for(const [id,label] of Object.entries(state.devices||{}))result['d:'+id]=canonical(label)
+  for(const [id,at] of Object.entries(state.fires||{}))result['f:'+id]=canonical(at)
+  for(const [id,at] of Object.entries(state.stops||{}))result['s:'+id]=canonical(at)
+  for(const feed of Object.values(state.feeds||{}))result["c:"+feed.id]=canonical(feed)
   for(const item of workspaceExport(state).items){
     const x={...item}
     delete x.sample
@@ -14,6 +18,7 @@ export function records(state){
     result['r:'+rule.id]=canonical({allDay:false,includeTitle:false,...rule})
   }
   for(const key of ['hidden','motion','compact','name','timer','calendarMode','workOnly'])result[key]=canonical(state[key])
+  if(state.workColors)result.workColors=canonical(state.workColors)
   if(state.shortcut)result.shortcut=canonical(state.shortcut)
   if(state.taskOrder)result.taskOrder=canonical(state.taskOrder)
   if(state.savedNoteMode)result.noteMode=canonical(state.savedNoteMode)
@@ -21,17 +26,21 @@ export function records(state){
   return result
 }
 export function unpack(state,values){
-  const items=[],rules=[],prefs={}
+  const items=[],rules=[],prefs={},feeds={},devices={},stops={},fires={}
   for(const [k,raw] of Object.entries(values)){
     const x=JSON.parse(raw)
     if(k.startsWith('i:'))items.push(x)
     else if(k.startsWith('r:'))rules.push(x)
+    else if(k.startsWith('c:'))feeds[x.id]=x
+    else if(k.startsWith('d:'))devices[k.slice(2)]=x
+    else if(k.startsWith('f:'))fires[k.slice(2)]=x
+    else if(k.startsWith('s:'))stops[k.slice(2)]=x
     else prefs[k]=x
   }
   const {work,noteMode,...other}=prefs
   const mode=prefs.compact?'List':noteMode==='List'?'Grid':noteMode||'Editor'
   const personal=new Set(items.map(x=>x.id))
-  return {...state,...other,items:[...items,...state.items.filter(x=>x.sample&&!personal.has(x.id))],
+  return {...state,...other,feeds,devices,stops,fires,items:[...items,...state.items.filter(x=>x.sample&&!personal.has(x.id))],
     automation:{...state.automation,rules,work},savedNoteMode:noteMode,noteMode:state.savedNoteMode===noteMode&&state.compact===prefs.compact?state.noteMode:mode}
 }
 async function hashes(values){
@@ -125,7 +134,7 @@ export function connectCloud(state,apply,report,storage,session){
       if(Object.keys(changes).length)report('Sending changes…')
       const res=await fetch('https://'+config.api+suffix+'/sync',{method:'POST',redirect:'error',
         headers:{'content-type':'application/json',authorization:'Bearer '+config.user.token},
-        body:JSON.stringify({revision,changes,full:force,schema:2}),signal:AbortSignal.timeout(25000)})
+        body:JSON.stringify({revision,changes,full:force,schema:5}),signal:AbortSignal.timeout(25000)})
       if(!res.ok)throw Error(({413:'Sync limit reached',400:'Check local records',403:'Sign in again',409:'Check workspace version'})[res.status]||'Reconnecting')
       const reply=await res.json()
       if(stopped)return
@@ -164,4 +173,29 @@ export function connectCloud(state,apply,report,storage,session){
     stopped=true;clearTimeout(reopen);clearTimeout(retry);clearInterval(heartbeat);ws?.close()
     window.removeEventListener('online',sync);document.removeEventListener('visibilitychange',visible)
   }}
+}
+
+export function calendarFeed(source,rows,publisher){
+  const {id,name,provider}=source
+  const unique=new Map()
+  for(const row of rows){
+    if(row.calendarID!==id)continue
+    const {eventKey,date,time='',end='',starts,ends}=row
+    unique.set(eventKey+date,{eventKey,date,time,end,starts,ends,title:row.title.slice(0,500),...(row.availability?{availability:row.availability}:{})})
+  }
+  const events=[...unique.values()].sort((a,b)=>(a.date+a.eventKey).localeCompare(b.date+b.eventKey))
+  return {id,name,provider,publisher,events}
+}
+
+export function calendarView(sources,local,feeds){
+  const calendars=new Map(sources.map(c=>[c.id,c]))
+  const remote=[...local]
+  for(const feed of Object.values(feeds)){
+    if(calendars.has(feed.id))continue
+    const {id,name,provider}=feed
+    calendars.set(id,{id,name,provider})
+    for(const row of feed.events)remote.push({...row,id:'mac'+row.eventKey+row.date,
+      kind:'Event',source:name,calendarID:id,cloudCalendar:true})
+  }
+  return {sources:[...calendars.values()],remote}
 }

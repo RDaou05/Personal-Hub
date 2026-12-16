@@ -1,8 +1,9 @@
-import {summary,shortcut,shortcutLabel} from './glance.mjs'
-import {connectCloud,account,scoped} from './cloud.mjs'
-import {key,shift,shiftMonth,nextAlarm,changeTimer,remaining,workspaceExport} from './model.mjs'
+import {tonePicker,play,stage,stopPreview,silence} from './chimes.mjs'
+import {panelData,capture,shortcut,shortcutLabel} from './glance.mjs'
+import {connectCloud,account,scoped,calendarFeed,calendarView} from './cloud.mjs'
+import {availabilityTypes,workHex,workScope,key,shift,shiftMonth,nextAlarm,changeTimer,remaining,workspaceExport} from './model.mjs'
 import {kinds,widgets,colors,icon,esc,button,tool,time,short,nowTime,countdown,fullDate,pill} from './ui.mjs'
-import {page,topBar,wordCount,workflowForm,eventRules} from './views.mjs'
+import {devicePicker,page,topBar,wordCount,workflowForm,eventRules} from './views.mjs'
 import {recipes,planRuns,accepts,calendarSignal,timedSignal,webDestination} from './model.mjs'
 import {timerView,startArt} from './focus.mjs'
 
@@ -16,7 +17,16 @@ const prefix='dayline:'+user.id+':'
 const disk=scoped(window.localStorage,prefix),temp=scoped(window.sessionStorage,prefix)
 const saved=JSON.parse(disk.dayline||'null')
 const settings=JSON.parse(disk.daylinePreferences||'{}')
+if(!disk.calendarPublisher)disk.calendarPublisher=crypto.randomUUID()
+const publisher=disk.calendarPublisher
+let localSources=[],localEvents=[]
+let endScene,sceneKey,currentTone
+const activeAlarms=new Map()
+const localAlarm=JSON.parse(disk.alarmState||'{}')
+const deviceLabel=window.daylineNative?({darwin:'Mac',win32:'Windows'}[window.daylineNative.platform]||'Desktop'):'Browser'
 const state={
+  devices:{...localAlarm.devices,[publisher]:deviceLabel},stops:localAlarm.stops||{},fires:localAlarm.fires||{},
+  workColors:settings.workColors,publisher,feeds:JSON.parse(disk.daylineFeeds||'{}'),
   shortcut:disk.overlayKey,
   items:saved?.items??[],name:saved?.name??'Dayline',
   email:user?.email,providers:session.providers,offline:session.offline,remember:session.remember,
@@ -28,6 +38,34 @@ const state={
   hidden:settings.hidden??[],motion:settings.motion??true,compact:settings.compact??false,
   timer:JSON.parse(disk.daylineSyncedFocus||temp.daylineFocus||'null')??changeTimer({},'reset',25)
 }
+function projectCalendars(){
+  Object.assign(state,calendarView(localSources,localEvents,state.feeds))
+}
+projectCalendars()
+function saveFeeds(feeds){
+  const encoded=JSON.stringify(feeds)
+  if(new TextEncoder().encode(encoded).length>1600000){
+    toast('Calendar sync limit reached. Remove a calendar before adding more.')
+    return false
+  }
+  try{disk.daylineFeeds=encoded}catch{toast('Not enough browser storage to save calendars.');return false}
+  state.feeds=feeds
+  projectCalendars()
+  cloud?.sync()
+  return true
+}
+function shareCalendar(id){
+  const feeds={...state.feeds}
+  if(feeds[id]){
+    if(!confirm('Remove this calendar from your Dayline account on all devices? The original calendar will stay intact.'))return
+    delete feeds[id]
+  }else{
+    const source=localSources.find(c=>c.id===id)
+    if(!source||!cloud)return
+    feeds[id]=calendarFeed(source,localEvents,publisher)
+  }
+  if(saveFeeds(feeds))render()
+}
 const list=kind=>state.items.filter(x=>x.kind===kind)
 const record=id=>state.items.find(x=>x.id===id)||state.remote.find(x=>x.id===id)
 const createKeys={E:'Event',R:'Reminder',N:'Note',G:'Goal',A:'Alarm'}
@@ -37,14 +75,14 @@ let cloud
 let overlayDelay,leaving=false
 async function postOverlay(data){
   try{
-    const r=await fetch('/overlay',{method:'POST',keepalive:true,headers:{'X-Dayline':'overlay','X-Dayline-Owner':user.id},body:JSON.stringify(data)})
+    const r=await fetch('/overlay',{method:'POST',keepalive:!data,headers:panelHeaders,body:JSON.stringify(data)})
     const {status}=await r.json()
     if($('key-status'))$('key-status').textContent=({conflict:'Shortcut in use. Choose another.',unavailable:'Helper unavailable',starting:'Starting…'})[status]||''
   }catch{if($('key-status'))$('key-status').textContent='Helper unavailable'}
 }
 function publish(){
   clearTimeout(overlayDelay)
-  overlayDelay=setTimeout(()=>{if(!leaving&&user.expiry*1000>Date.now())postOverlay(summary(state))},120)
+  overlayDelay=setTimeout(()=>{if(!leaving&&user.expiry*1000>Date.now())postOverlay({...panelData(state),feedback})},120)
 }
 function chooseKey(){
   show('Overlay shortcut','<p>Press '+(navigator.platform.includes('Mac')?'Command or Control':'Control')+' with Shift or Alt and a letter or number. Escape turns the shortcut off.</p><button class="secondary" id="reset-key">Restore default</button>','Keyboard')
@@ -62,8 +100,62 @@ function chooseKey(){
     if(code)finish(code)
   }
   window.addEventListener('keydown',listen,true)
-  modal.addEventListener('close',()=>window.removeEventListener('keydown',listen,true),{once:true})
+  modal.addEventListener('close',stopPreview)
+modal.addEventListener('change',e=>{if(['tone','action'].includes(e.target.name))stopPreview()})
+modal.addEventListener('close',()=>window.removeEventListener('keydown',listen,true),{once:true})
 }
+const panelId=crypto.randomUUID()
+const panelHeaders={'X-Dayline':'overlay','X-Dayline-Owner':user.id,'X-Dayline-Panel':panelId}
+let feedback
+async function listenPanel(){
+  try{
+    const response=await fetch('/overlay/live',{method:'POST',headers:panelHeaders})
+    if(!response.ok)throw Error()
+    publish()
+    const reader=response.body.pipeThrough(new TextDecoderStream()).getReader()
+    let buffer=''
+    while(!leaving){
+      const {value,done}=await reader.read()
+      if(done)break
+      buffer+=value
+      const lines=buffer.split('\n')
+      buffer=lines.pop()
+      for(const line of lines){
+        const action=JSON.parse(line)
+        if(action.type&&!leaving&&user.expiry*1000>Date.now())panelAction(action)
+      }
+    }
+  }catch{}finally{
+    if(!leaving)setTimeout(listenPanel,4000)
+  }
+}
+function panelAction({type,id,kind,text,request,minutes,schedule}){
+  const x=record(id)
+  if(type==='open'){
+    if(window.daylineNative)window.daylineNative.focus()
+    else window.focus()
+    if(modal.open||zen.open)return
+    if(x)return edit(x.kind,x)
+    if(kind==='Event')return edit(kind,{date:key()})
+    if(['Notes','Goals','Alarms','Calendar','Reminders'].includes(kind))go(kind)
+    return
+  }
+  if(type==='capture'){
+    const item=capture(kind,text,schedule)
+    const saved=!!item&&writeWorkspace([item,...state.items])
+    if(saved&&item.alertAt)unlock()
+    feedback={request,saved}
+    if(saved)render()
+    return publish()
+  }
+  if(type==='minutes'&&[5,15,25,45,60].includes(minutes)&&!state.timer.end)return updateTimer('reset',minutes)
+  if(['start','pause','reset'].includes(type))return updateTimer(type)
+  if(!x||x.sample)return
+  if(type==='toggle'&&['Alarm','Reminder'].includes(x.kind))return toggleItem(x)
+  if((type==='more'||type==='less')&&x.kind==='Goal'&&x.mode!=='Reminders')return adjustGoal(x,type)
+}
+listenPanel()
+
 setInterval(publish,30000)
 window.addEventListener('pagehide',()=>{leaving=true;postOverlay(null)})
 function cloudStatus(value){
@@ -72,7 +164,7 @@ function cloudStatus(value){
 }
 function savePreferences(){
   const {motion,hidden,compact,savedNoteMode:noteMode,workOnly,calendarMode,taskOrder}=state
-  disk.daylinePreferences=JSON.stringify({motion,hidden,compact,noteMode,workOnly,calendarMode,taskOrder})
+  disk.daylinePreferences=JSON.stringify({motion,hidden,compact,noteMode,workOnly,calendarMode,taskOrder,workColors:state.workColors})
 }
 function applyCloud(next){
   const {items,name,automation,timer}=next
@@ -95,7 +187,14 @@ function applyCloud(next){
       toast('The other device edited this note. Your draft is separate.')
     }
   }
+  disk.daylineFeeds=JSON.stringify(next.feeds)
+  for(const x of list('Reminder')){
+    if(!x.done&&x.alertAt&&Math.abs(Date.now()-x.alertAt)<1500&&items.some(y=>y.id===x.id&&!y.done&&!y.alertAt))remind(x.title,true)
+  }
   Object.assign(state,next)
+  keepSignals()
+  reconcileAlarms()
+  projectCalendars()
   if(state.shortcut)disk.overlayKey=state.shortcut
   savePreferences()
   if(zen.open)zen.innerHTML=timerView(timer,true)
@@ -189,6 +288,7 @@ function toast(text){
   toastTimeout=setTimeout(()=>$('toast').textContent='',3200)
 }
 function render(transition=false){
+  for(const type of Object.keys(availabilityTypes))document.documentElement.style.setProperty('--work-'+type,workHex(state.workColors,type))
   publish()
   replan()
   const focused=document.activeElement
@@ -253,6 +353,21 @@ function writeWorkspace(items){
     return false
   }
 }
+function toggleItem(x){
+  if(x.kind==='Alarm'){unlock();x.on=!x.on;x.next=nextAlarm(x)}
+  else {
+    x.done=!x.done
+    if(x.done&&!x.sample)for(const rule of state.automation.rules){
+      if(rule.enabled&&rule.trigger==='complete'&&rule.days.includes(new Date().getDay())&&accepts(rule,x))execute({rule,subject:x.title})
+    }
+  }
+  return save()
+}
+function adjustGoal(x,act){
+  x.value=Math.max(0,Math.min(+x.target,+x.value+(act==='more'?1:-1)))
+  x.sample=false
+  return save()
+}
 function save(){
   const stored=writeWorkspace(state.items)
   render()
@@ -270,6 +385,7 @@ function go(view){
   render(true)
 }
 function show(title,content,symbol,cls=''){
+  stopPreview()
   document.body.append($('toast'))
   modal.className=cls
   modal.innerHTML=`<div class="panel-head"><h2 id="dialog-title">${symbol?icon(symbol,21):''}${esc(title)}</h2>${tool('close','Close','Close')}</div>${content}`
@@ -325,7 +441,7 @@ function confirmDelete(x){
 function edit(kind,x={}){
   if(kind==='Note'&&(state.view==='Notes'||state.drafts.has(x.id)))return openNote(x.id||'new')
   if(x.id?.startsWith('mac')){
-    show(x.title,pill(x.source)+'<p>'+fullDate(x.date)+'<br>'+time(x.time)+(x.end?' – '+time(x.end):'')+'</p><small>Read only · macOS Calendar</small>'+eventRules(x,state),'Calendar')
+    show(x.title,pill(x.source)+'<p>'+fullDate(x.date)+'<br>'+time(x.time)+(x.end?' – '+time(x.end):'')+'</p><small>Read only · Connected calendar</small>'+eventRules(x,state),'Calendar')
     return
   }
   const field=(name,label,type='text',value='',attrs='required')=>
@@ -340,12 +456,12 @@ function edit(kind,x={}){
     Event:field('date','Date','date',state.day)+pair(field('time','Starts','time','09:00'),field('end','Ends','time','10:00'))+select('category','Calendar',['Personal','Work','Health']),
     Reminder:pair(field('date','Due date','date',state.today),field('time','Alert time (optional)','time','',''))+
       pair(select('priority','Priority',['Medium','High','Low']),select('goal','Update goal',[['','None'],...goalOptions]))+
-      '<small>Timed alerts play while this tab is open and your device is awake.</small>',
+      '<small>Timed reminders send one notification. Allow notifications in system settings.</small>',
     Note:`<label>Note<textarea name="body" placeholder="Write your note…" rows="9">${esc(x.body)}</textarea></label>
       <fieldset class="swatches"><legend>Note color</legend>
       ${['plain',...colors].map(c=>`<input class="${c}" type="radio" name="color" aria-label="${c}" title="${c}" value="${c}" ${(x.color||'plain')===c?'checked':''}>`).join('')}
       </fieldset>`,
-    Alarm:pair(field('time','Time','time','07:00'),select('repeat','Repeat',['Once','Daily','Weekdays']))+'<small>Saving enables the alarm. Keep this tab open and your device awake.</small>',
+    Alarm:pair(field('time','Time','time','07:00'),select('repeat','Repeat',['Once','Daily','Weekdays']))+tonePicker(x.tone)+devicePicker(state,x,!!x.id)+'<small>Saving enables the alarm. Keep the selected devices awake.</small>',
     Goal:pair(select('mode','Track by',['Manual','Reminders']),select('icon','Icon',['Goals','Book','Run','Globe']))+
       '<div id="manual">'+pair(field('value','Completed','number',0,'min="0" required'),field('target','Target','number',10,'min="1" required'))+
       '</div><small id="hint">Link reminders in the reminder editor. Completing them updates your progress.</small>'
@@ -383,7 +499,14 @@ function edit(kind,x={}){
       state.filter='All'
       state.folded=[]
     }
-    if(kind==='Alarm'){unlock();item.on=true;item.next=nextAlarm(item)}
+    if(kind==='Alarm'){
+      item.targets=targetIDs(form)
+      delete item.target
+      if(!item.targets.length)return toast('Select at least one device.')
+      unlock()
+      item.on=true
+      item.next=x.on&&x.time===item.time&&x.repeat===item.repeat&&x.next>Date.now()?x.next:nextAlarm(item)
+    }
     if(kind==='Note')item.date=state.today
     if(kind==='Event'){state.day=item.date;state.workOnly=false;savePreferences()}
     const index=state.items.findIndex(z=>z.id===item.id)
@@ -414,32 +537,42 @@ function search(){
   }
 }
 
-async function connect(){
+async function connect(auto=false){
   const token=++version
   clearTimeout(refresh)
   state.sync='Reading calendars…'
   if(state.view==='Connections'||state.view==='Calendar')render()
   try{
-    const r=await fetch('/calendar',{headers:{'X-Dayline':'read','X-Dayline-Owner':user.id}})
+    const r=await fetch('/calendar',{headers:{'X-Dayline':auto?'refresh':'read','X-Dayline-Owner':user.id}})
     const data=await r.json()
     if(token!==version)return
     if(data.disabled||data.denied){
       state.sync=data.disabled?'Bridge disabled':'Calendar access denied'
-      state.remote=[]
-      state.sources=[]
+      localEvents=[]
+      localSources=[]
     }
     else{
-      state.sources=data.calendars||[]
+      localSources=data.calendars||[]
       const alias=id=>data.aliases?.[id]||id
       const {rules,work}=state.automation
       if(alias(work)!==work||rules.some(r=>alias(r.eventID)!==r.eventID||alias(r.sourceID)!==r.sourceID)){
         storeAutomation({...state.automation,work:alias(work),rules:rules.map(r=>({...r,sourceID:alias(r.sourceID),eventID:alias(r.eventID)}))})
       }
-      state.remote=data.events.map((x,i)=>({...x,id:'mac'+(x.eventKey?x.eventKey+x.date:i)}))
+      localEvents=data.events.map((x,i)=>({...x,id:'mac'+(x.eventKey?x.eventKey+x.date:i)}))
       state.sync='Last updated at '+nowTime()
-      refresh=setTimeout(connect,300000)
+      const feeds={...state.feeds}
+      let dirty=false
+      for(const source of localSources){
+        if(feeds[source.id]?.publisher!==publisher)continue
+        const feed=calendarFeed(source,localEvents,publisher)
+        if(JSON.stringify(feed)!==JSON.stringify(feeds[source.id]))dirty=true
+        feeds[source.id]=feed
+      }
+      if(dirty)saveFeeds(feeds)
+      refresh=setTimeout(()=>connect(true),300000)
     }
   }catch{if(token===version)state.sync='Calendar unavailable. Check the local server and try again.'}
+  projectCalendars()
   if(['Connections','Calendar','Overview','Workflows'].includes(state.view))render()
   else replan()
 }
@@ -497,6 +630,7 @@ function focusMode(){
 }
 zen.onclose=()=>{document.body.append($('toast'));zen.innerHTML='';startArt(state.motion)}
 function clocks(){
+
   if($('clock'))$('clock').textContent=nowTime()
   if($('second')){
     const d=new Date(),m=d.getMinutes()+d.getSeconds()/60
@@ -534,24 +668,95 @@ function tick(){
       for(const el of document.querySelectorAll('.elapsed i'))el.style.width=100*(1-seconds/(60*state.timer.minutes))+'%'
     }
   }
-  const due=list('Alarm').filter(x=>x.on&&x.next<=Date.now())
-  const reminders=list('Reminder').filter(x=>!x.done&&x.alertAt&&x.alertAt<=Date.now())
+  const due=list('Alarm').filter(x=>!x.sample&&x.on&&x.next&&x.next<=instant)
+  const reminders=list('Reminder').filter(x=>!x.sample&&!x.done&&x.alertAt&&x.alertAt<=instant)
   if(!due.length&&!reminders.length)return
-  reminders.forEach(x=>x.alertAt=null)
+  for(const x of reminders){
+    if(instant-x.alertAt<90000)remind(x.title,true)
+    x.alertAt=null
+  }
   for(const x of due){
+    if(instant-x.next<90000)fire('i.'+x.id+'.'+Math.floor(x.next/1000),x.title,x)
     x.on=x.repeat!=='Once'
-    x.next=nextAlarm(x)
+    x.next=x.on?nextAlarm(x):null
   }
   save()
-  if(!ring.open){
-    ring.innerHTML='<h2>'+icon('Bell')+'Alerts</h2>'+button('dismiss','Dismiss','Dismiss','primary')
-    ring.showModal()
-    beep()
-    sounding=setInterval(beep,1400)
-  }
-  for(const x of [...due,...reminders])ring.querySelector('h2').insertAdjacentHTML('afterend','<p>'+x.kind+' · '+esc(x.title)+'</p>')
 }
-ring.onclose=()=>clearInterval(sounding)
+function remind(body,sound){
+  if(sound)beep()
+  if(window.daylineNative?.remind)return window.daylineNative.remind(body)
+  if(state.permission==='On'){
+    try{new Notification('Dayline · Reminder',{body,silent:true});return}catch{}
+  }
+  toast(body)
+}
+function keepSignals(){
+  for(const [field,age] of [['fires',120000],['stops',172800000]]){
+    for(const [id,at] of Object.entries(state[field]))if(Date.now()-at>age)delete state[field][id]
+  }
+  disk.alarmState=JSON.stringify({devices:state.devices,stops:state.stops,fires:state.fires})
+}
+function fire(id,title,source){
+  if(state.stops[id])return
+  if(!state.fires[id]){
+    state.fires[id]=Date.now()
+    keepSignals()
+    cloud?.sync()
+  }
+  if(!source.targets||source.targets.includes(publisher))activeAlarms.set(id,{title,tone:source.tone})
+  drawAlarm()
+}
+function reconcileAlarms(){
+  for(const id of new Set([...activeAlarms.keys(),...Object.keys(state.fires)])){
+    const source=id.startsWith('i.')?list('Alarm').find(x=>id==='i.'+x.id+'.'+id.split('.').at(-1)):
+      state.automation.rules.find(r=>r.action==='alarm'&&r.enabled&&id.startsWith('r.'+r.id+'.'))
+    if(!source||state.stops[id]||(source.targets&&!source.targets.includes(publisher)))activeAlarms.delete(id)
+    else if(!activeAlarms.has(id)&&Math.abs(Date.now()-state.fires[id])<90000)
+      activeAlarms.set(id,{title:source.title||source.body||source.name,tone:source.tone})
+  }
+  drawAlarm()
+}
+function drawAlarm(){
+  if(!activeAlarms.size){
+    if(ring.open){
+      clearInterval(sounding)
+      silence()
+      endScene?.()
+      sceneKey=currentTone=null
+      ring.close()
+      window.daylineNative?.ringing(false)
+    }
+    return
+  }
+  const [id,{tone}]=activeAlarms.entries().next().value
+  if(!ring.open){
+    ring.showModal()
+    if(window.daylineNative?.ringing)window.daylineNative.ringing(true)
+    else window.focus()
+  }
+  const key=JSON.stringify([...activeAlarms])
+  if(key===sceneKey)return
+  sceneKey=key
+  endScene?.()
+  unlock()
+  endScene=stage(ring,activeAlarms,audio,state.motion)
+  if(currentTone!==id+tone){
+    currentTone=id+tone
+    clearInterval(sounding)
+    play(audio,tone,null,()=>{beep();sounding=setInterval(beep,1400)})
+  }
+}
+ring.oncancel=e=>e.preventDefault()
+function dismissAlarm(id){
+  if(!activeAlarms.delete(id))return
+  state.stops[id]=Date.now()
+  drawAlarm()
+  keepSignals()
+  cloud?.sync()
+}
+function targetIDs(form){
+  return [...form.querySelectorAll('[name=target]:checked')].map(el=>el.value)
+}
 
 function openNote(id){
   modal.close()
@@ -722,7 +927,11 @@ document.addEventListener('click',e=>{
     case 'link':return edit('Reminder',{goal:id})
     case 'edit':if(x)edit(x.kind,x);return
     case 'close':return modal.close()
-    case 'dismiss':return ring.close()
+    case 'dismiss':return dismissAlarm(id)
+    case 'previewTone':
+      if(ring.open)return
+      unlock()
+      return play(audio,target.form.elements.tone.value,target,()=>toast('Unable to preview ringtone.'))
     case 'sound':return beep()
     case 'defaults':return $('customize').querySelectorAll('input').forEach(el=>el.checked=true)
     case 'noteMode':
@@ -757,20 +966,9 @@ document.addEventListener('click',e=>{
       $('presets').elements.minutes.value=id
       $('presets').elements.minutes.dispatchEvent(new Event('input'))
       return
-    case 'toggle':
-      if(x.kind==='Alarm'){unlock();x.on=!x.on;x.next=nextAlarm(x)}
-      else {
-        x.done=!x.done
-        if(x.done&&!x.sample)for(const rule of state.automation.rules){
-          if(rule.enabled&&rule.trigger==='complete'&&rule.days.includes(new Date().getDay())&&accepts(rule,x))execute({rule,subject:x.title})
-        }
-      }
-      return save()
+    case 'toggle':return toggleItem(x)
     case 'pin':x.pinned=!x.pinned;return save()
-    case 'less':case 'more':
-      x.value=Math.max(0,Math.min(+x.target,+x.value+(act==='more'?1:-1)))
-      x.sample=false
-      return save()
+    case 'less':case 'more':return adjustGoal(x,act)
     case 'export':{
       const file=new Blob([JSON.stringify(workspaceExport(state))],{type:'application/json'})
       const link=document.createElement('a')
@@ -799,8 +997,9 @@ document.addEventListener('click',e=>{
       state.day=shiftMonth(state.day,act==='back'?-1:1)
       for(const pane of document.querySelectorAll('.planner .scroll'))pane.scrollTop=0
       break
-    case 'sync':return connect()
-    case 'stop':version++;clearTimeout(refresh);state.remote=[];state.sources=[];state.sync='Off';break
+    case 'shareCalendar':return shareCalendar(id)
+    case 'sync':disk.calendarStopped='no';return connect()
+    case 'stop':version++;clearTimeout(refresh);disk.calendarStopped='yes';localEvents=[];localSources=[];projectCalendars();state.sync='Off';break
     default:if(!workflowAction(act,id,x))return
   }
   render()
@@ -818,6 +1017,7 @@ window.addEventListener('storage',e=>{
   }
 })
 function endSession(){
+  leaving=true
   cloud?.stop()
   document.body.replaceChildren()
   location.replace('/')
@@ -836,9 +1036,13 @@ window.addEventListener('pageshow',event=>{if(event.persisted)endSession()})
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)validateSession()})
 setInterval(validateSession,60000)
 render(true)
+reconcileAlarms()
 setInterval(tick,1000)
 if(state.cloudEnabled)startCloud()
+if(disk.calendarStopped!=='yes'&&Object.values(state.feeds).some(feed=>feed.publisher===publisher))connect(true)
 if(returned==='failed')toast('Sign-in was cancelled or expired. Please try again.')
+modal.addEventListener('close',stopPreview)
+modal.addEventListener('change',e=>{if(['tone','action'].includes(e.target.name))stopPreview()})
 modal.addEventListener('close',()=>{if(!modal.open&&$('verify-totp'))modal.replaceChildren()})
 
 // Hover and keyboard focus reveal the exact completion of one ring.
@@ -865,6 +1069,12 @@ function workflowAction(act,id,x){
   switch(act){
     case 'flowTab':state.flowTab=id;document.querySelector('.flow-list').scrollTop=0;return true
     case 'notifications':toggleNotifications();return
+    case 'resetWorkColors':state.workColors={};return preferences()
+    case 'workAlarm':{
+      if(!Object.hasOwn(availabilityTypes,id)||!state.automation.work)return
+      const name=availabilityTypes[id][0]
+      return editRule({...recipes[0],name:name+' · Work alarm',scope:'work.'+id,trigger:'start',offset:-5,repeats:1,action:'alarm',body:name+' · Work calendar'})
+    }
     case 'newRule':return editRule({...recipes[0],scope:'all',name:'',body:''})
     case 'recipe':return editRule({...recipes[Number(id)]})
     case 'eventRule':
@@ -901,6 +1111,11 @@ function storeAutomation(next){
   catch{toast('Could not save workflow settings.');return false}
 }
 document.addEventListener('change',e=>{
+  const type=e.target.dataset.workColor
+  if(type&&Object.hasOwn(availabilityTypes,type)){
+    state.workColors={...state.workColors,[type]:e.target.value}
+    return preferences()
+  }
   if(e.target.id==='work-calendar'){
     state.workOnly=false
     savePreferences()
@@ -948,16 +1163,11 @@ function execute({rule,subject,key:runKey,due}){
     if(save())toast(item.kind+' created · '+item.title)
     return
   }
-  const alarm=rule.action==='alarm'
-  if(state.permission==='On'){
-    try{new Notification('Dayline · '+(alarm?'Alarm':'Reminder'),{body,silent:true})}catch{toast('Browser notification unavailable.')}
+  if(rule.action==='notify')return remind(body,rule.sound)
+  if(rule.action==='alarm'){
+    const [,key,n]=runKey?JSON.parse(runKey):[null,crypto.randomUUID(),0]
+    fire('r.'+rule.id+'.'+key+'.'+Math.floor((due??Date.now())/1000-n*60),body,rule)
   }
-  if(!ring.open){
-    ring.innerHTML='<h2>'+icon(alarm?'Alarms':'Bell')+'Dayline</h2>'+button('dismiss','Dismiss','Dismiss','primary')
-    ring.showModal()
-  }
-  ring.querySelector('h2').insertAdjacentHTML('afterend','<p>'+esc(body)+'</p>')
-  if(alarm||rule.sound)beep()
 }
 function editRule(rule){
   show(rule.id?'Edit workflow':'New workflow',workflowForm(rule,state),'Workflows','flow-editor')
@@ -970,7 +1180,7 @@ function editRule(rule){
     if(f.action.querySelector('[value=shortcut]'))f.action.querySelector('[value=shortcut]').disabled=!manual
     if(!manual&&['link','shortcut'].includes(f.action.value)){f.action.value='notify';f.body.value=''}
     const action=f.action.value,task=['task','complete'].includes(trigger),timer=action==='timer'
-    const flags={event:evt,source:evt&&f.scope.value==='source',work:evt&&f.scope.value==='work',task,match:evt||task,
+    const flags={tone:action==='alarm',targets:action==='alarm',event:evt,source:evt&&f.scope.value==='source',work:evt&&(f.scope.value==='work'||workScope(f.scope.value)),task,match:evt||task,
       timed,time:trigger==='clock'||(evt&&f.allDay.checked),days:!manual,text:!timer,privacy:!timer&&(evt||task),
       minutes:timer,repeats:action==='alarm'&&(timed||trigger==='clock'),sound:action==='notify'}
     for(const el of form.querySelectorAll('[data-part]'))el.hidden=!flags[el.dataset.part]
@@ -978,7 +1188,7 @@ function editRule(rule){
     $('content-label').textContent=action==='shortcut'?'Shortcut name · runs on iPhone only':action==='link'?'HTTPS site address · no passwords or private links':'Message or content'
     f.amount.max=43200/Number(f.unit.value)
     const days=[...form.querySelectorAll('[name=days]:checked')].map(el=>Number(el.value))
-    const next={...rule,trigger,action,name:f.namedItem('name').value.trim(),body:f.body.value.trim(),
+    const next={...rule,trigger,action,tone:action==='alarm'?f.tone.value:undefined,targets:action==='alarm'?targetIDs(form):undefined,name:f.namedItem('name').value.trim(),body:f.body.value.trim(),
       sound:f.sound.checked,enabled:f.enabled.checked,keyword:f.keyword.value.trim(),priority:f.priority.value,
       scope:evt?f.scope.value:'all',sourceID:flags.source?f.sourceID.value:undefined,eventID:evt&&f.scope.value==='event'?rule.eventID:undefined,
       offset:Number(f.amount.value)*Number(f.unit.value)*Number(f.direction.value),allDay:f.allDay.checked,clock:f.clock.value,
@@ -994,6 +1204,7 @@ function editRule(rule){
   form.onsubmit=e=>{
     e.preventDefault()
     const next=update()
+    if(next.action==='alarm'&&!next.targets.length)return toast('Select at least one device.')
     if(!next.name)return toast('Enter a workflow name.')
     if(next.trigger!=='manual'&&!next.days.length)return toast('Choose at least one day.')
     if(next.action==='link'&&!webDestination(next.body))return toast('Choose an HTTPS website without sign-in details.')

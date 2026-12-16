@@ -12,10 +12,14 @@ extraResources:
     filter:
       - server.mjs
       - public/**/*
+      - iPhone/Dayline/Tones/*
       - cloud/desktop.mjs
       - cloud/public.json
       - cloud/verify.cjs
       - desktop/bridge.mjs
+      - desktop/panel*
+      - "!desktop/*.test.mjs"
+      - desktop/Overlay.swift
       - desktop/Overlay.ps1
       - iPhone/Dayline/Assets.xcassets/Horizon.imageset/Horizon.svg
       - iPhone/Dayline/Assets.xcassets/AppIcon.appiconset/Dayline.png

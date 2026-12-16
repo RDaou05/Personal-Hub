@@ -19,14 +19,21 @@ Run `node server.mjs` from this directory with Node 22 or newer. Open http://127
 - In Notes, switch between the grid and list, pin items and assign colors. The overview displays the first three notes, with pinned notes first.
 - The Goals widget averages the three goals shown. Hover over a label or focus it with the keyboard to isolate one ring. The full Goals view shows all goals and offers increment and decrement buttons for manual targets.
 - To automate progress, create a goal tracked by **Reminders**, then select it in each reminder’s **Update goal** field. Manual goals use completed and target amounts.
-- Timed reminders and alarms display in-page alerts. Keep the tab open and the device awake. Background throttling, sleep, and browser audio policies can delay or silence alerts. Use **Test sound** after reopening. Missed alarms may appear on return.
+- Timed reminders chime once. The installed desktop app uses system notifications. [Alarms](WORKFLOWS.md#choose-where-alarms-ring) open a dedicated screen and sound until dismissed. Keep the tab open and the device awake. Background throttling, sleep, and browser audio policies can delay or silence alerts. Use **Test sound** after reopening. Alerts over 90 seconds late are skipped.
 - Browser local storage holds personal items as plain JSON. With Device sync enabled, saved records also go to your private AWS workspace. Clearing site data removes local copies and any unsynced edits. Use a single tab for edits and alerts.
 
 ## Quick overlay
 
 Start the desktop server and keep one signed-in Dayline tab open. On macOS press **Command Shift 1**. On Windows press **Control Shift 1**. Press the shortcut again to dismiss the panel. Under **Settings → Quick overlay**, press a new shortcut using Command or Control, Shift or Alt, and a letter or number. Press Escape while recording to disable the shortcut. Restore default resets it.
 
-The Node server launches the Swift helper on macOS or the Windows PowerShell helper on Windows. The native helper registers a single global shortcut without monitoring typing. It receives the next event title, task counts, up to three outstanding task titles, one goal and the focus deadline through a local pipe. Anyone viewing your screen can see the panel. Signing out clears it. If the browser stops reporting, its summary expires after 95 seconds. A system shortcut conflict may require a different combination. Windows needs Windows PowerShell with local scripts permitted and has not been tested on this Mac.
+The desktop app stays active when its window is hidden. The browser version uses the interactive panel if the project has Electron installed, with a native read-only summary otherwise. When both clients are open the desktop session takes priority. The shortcut helper sends display coordinates to the interactive panel. It never monitors typing.
+
+- Browse events with the arrows or select a block on the six-hour ruler. Select a free future slot today or tomorrow to start an event. Events created here are personal Dayline events.
+- Check off tasks, adjust manual goals, toggle alarms, and run or pause focus sessions. Space toggles focus when no control is focused.
+- Press T, N or E to capture a task, short note or event. Enter saves. Use Today to switch to tomorrow. Timed tasks need a future alert time. The title opens the full item in Dayline.
+- Escape, clicking outside or repeating the shortcut dismisses the panel and discards unsaved input.
+
+Only signed-in clients provide data. The interactive panel receives bounded lists of events, reminders, goals and alarms plus the focus timer. It receives no existing note content or account tokens. Anyone viewing your screen can see the panel. Signing out clears it. If the browser stops reporting, its summary expires after 95 seconds. A system shortcut conflict may require a different combination. Windows needs Windows PowerShell with local scripts permitted and has not been tested on this Mac.
 
 ## Optional calendar access on macOS
 
@@ -34,8 +41,8 @@ The default server disables calendar access. Calendar reads use existing system 
 
 1. Stop the default server with Control-C. Run `node server.mjs --calendar --cloud` for both calendar and accounts, or omit `--cloud` for the same default account configuration.
 2. Choose **Connections → Read calendars** and respond to the macOS permission prompt. EventKit requires full calendar permission for reads. The code only reads.
-3. Dayline displays events from all system event calendars, including hidden calendars, spanning two months back to one year ahead. The tab holds event titles, calendar and provider names, dates, times, timestamps and hashed calendar and occurrence identifiers in memory. Workflow settings store the selected identifiers locally. The tab checks for calendar changes every five minutes after a successful read. Local events never write back.
-4. **Stop and clear imported events** ends polling. Reloading also clears imported events. Restart without the flag to disable the endpoint. The bridge checks your Dayline session and current account before reading calendars.
+3. Dayline reads all calendars, including hidden ones, from two months back through one year ahead. Select **Sync calendar** beside an individual calendar to share its titles and timing with your other devices through [account sync](SYNC.md#sync-an-external-calendar). Other calendars remain in memory on this device.
+4. **Stop local reads** ends polling. **Remove cloud copy** removes the selected calendar’s feed from the account. Dayline never edits the original calendar. The bridge checks the current account before reading calendars. Restart without the flag to disable the local endpoint.
 
 ## Extending and testing
 

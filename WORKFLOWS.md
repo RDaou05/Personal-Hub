@@ -4,7 +4,7 @@
 
 1. If your employer allows external sharing, [share your Outlook work calendar](https://support.microsoft.com/en-us/outlook/share-your-calendar-in-outlook-on-the-web) with your personal address. Accept the invitation in your personal inbox. Choose the least detail you need. A free/busy share may show only “Busy”, so title filters can miss meetings.
 2. Check for the shared calendar **in Apple Calendar on the device**. If it only appears in Outlook and your employer allows a private ICS subscription, [subscribe in Apple Calendar](https://support.apple.com/en-ie/102301). On Mac use **File → New Calendar Subscription**. Keep the address private. An imported file is a one-time snapshot. A subscription can take time to update.
-3. Select that calendar in Dayline. With [Device sync](SYNC.md), the selection follows you once each device can see the same system calendar. Check the event count, open **Calendar → Work only**, then compare the time of a known meeting with Outlook. Work only filters the calendar view. It does not limit what Dayline reads or change existing workflows.
+3. Select that calendar in Dayline. Choose **Sync calendar** to make that calendar available through [account sync](SYNC.md#sync-an-external-calendar) without connecting it separately on each device. Check the event count, open **Calendar → Work only**, then compare the time of a known meeting with Outlook. Work only filters the calendar view. It does not limit what Dayline reads or change existing workflows.
 
 Dayline reads system calendars through Apple’s EventKit. It never signs into Outlook, scans your inbox or writes back to Teams. A share that stays inside Outlook and has no supported subscription cannot be read through this bridge. If it disappears from Apple Calendar or you add it again, check your selection in Dayline.
 
@@ -13,7 +13,24 @@ Dayline reads system calendars through Apple’s EventKit. It never signs into O
 | Mac desktop | Start the [optional local bridge](README.md#optional-calendar-access-on-macos). Open **Workflows → Teams & Outlook → Read calendars**. Choose the shared source under **Work calendar**. | Open **Workflows → Enable notifications** for browser notifications. Use **Test sound**. Keep one tab open and the Mac awake. |
 | iPhone | Open **Library → Workflows → Set up work calendar → Read iPhone calendars**. Choose the shared source under **Work calendar**. | In **Workflows**, tap **Enable notifications** for delivery outside the app. **Library → Settings & transfer** shows the scheduling status and lets you stop notifications. |
 
-Both devices request access only when you choose to read calendars or enable notifications. Apple requires full event access to read calendars. Dayline reads events on all available calendars, including hidden ones, from two months back to a year ahead. Choose **Stop and clear** on Mac or **Stop reading and clear events** on iPhone to clear imported events and end calendar monitoring.
+Both devices request access only when you choose to read calendars or enable notifications. Apple requires full event access to read calendars. Dayline reads events on all available calendars, including hidden ones, from two months back to a year ahead. Choose **Stop local reads** to end local monitoring, and **Remove cloud copy** to remove a previously shared feed.
+
+## Choose where alarms ring
+
+1. Sign in and enable sync on each installation. Open **Alarms → My devices** on desktop or **Library → Alarms → My devices** on iPhone. The short code identifies each installation. A browser profile and the desktop app register separately. The list records installations, not their current online status.
+2. Create an alarm or choose **Alarm** as a workflow action. **Ring on** starts with the current device selected. Select one or more devices. Editing a saved alarm keeps its selection. Earlier alarms without a device list remain eligible everywhere until you save a selection. Use updated clients on all devices.
+3. On iPhone, turn on **Ring with iPhone alarms** in **Library → Alarms** to allow system alarms. Without it, keep Dayline active. Check that the schedule has synced before locking the phone. On desktop, leave Dayline running and the computer awake.
+4. To test, schedule an alarm three minutes ahead on both devices. Keep both signed in and active. Dismiss it on either screen. This stops the current occurrence and its repeated sounds. A second alarm or tomorrow’s occurrence stays scheduled.
+
+Dayline uses local clocks and shares ring and dismissal signals with the signed-in account. Simultaneous ringing is approximate. A disconnected device or a suspended or locked iPhone can miss a change until Dayline reconnects. A locked phone can also queue a dismissal until unlock. Manual and task-completion alarms require a live connection for remote delivery. Only previously scheduled alarms can sound on a suspended iPhone. Apple controls how the alarm appears outside Dayline.
+
+## Set colors and alarms by availability
+
+On desktop, open **Connections** and choose your **Work calendar**. On iPhone, go to **Library → Settings & transfer → Calendar sync & work calendar** and select the same calendar if it has not synced. Open **Colors & alarms**. Choose swatches for Busy, Tentative, Away, Free, Working elsewhere and Other. Dayline checks availability and exact shared labels such as “Out of Office”. If Outlook exposes every block as Busy with no other information, there is no way to distinguish them.
+
+For two alarms on Busy events, add a Busy alarm, choose **30 minutes before** and save. Add another for **5 minutes before**. Tap a saved rule to change its timing, weekdays, text, filter, all-day behavior or repeats. The rules follow the selected work calendar. Other existing workflows can still alert on any matching meeting, so review calendar-wide rules for duplicates.
+
+On iOS 26 or later, enable **Ring with iPhone alarms** and allow alarm access to schedule up to 30 upcoming alarm occurrences. Each repeat takes one slot. Scheduled alarms can ring while Dayline is closed. Open Dayline to pick up changes, cancellations and later events. Later occurrences need the queue to refresh. Alarm access and the ringing switch stay local to the phone. On desktop keep Dayline running and the computer awake. Alarms sound until dismissed.
 
 ## Set two alerts for each meeting
 
@@ -40,10 +57,24 @@ The 30 templates are starting points. Selecting one opens a draft. It only runs 
 
 ## Delivery and privacy
 
-**On iPhone**, Dayline schedules up to 60 upcoming notification requests across workflows, reminders, alarms and focus. Reopen the app to refill the queue or pick up changed and cancelled meetings. It refreshes on return, when iOS reports calendar changes while active and every five minutes while open. Changes that arrive while Dayline is closed can leave previously scheduled alerts in place until it refreshes. Standard notifications can be silenced by Focus, Silent mode or system settings. They are unsuitable for critical wake-ups.
+**On iPhone**, Dayline schedules up to 60 upcoming notification requests across notification workflows, reminders and focus. Reopen the app to refill the queue or pick up changed and cancelled meetings. It refreshes on return, when iOS reports calendar changes while active and every five minutes while open. Changes that arrive while Dayline is closed can leave previously scheduled alerts in place until it refreshes. Standard notifications can be silenced by Focus, Silent mode or system settings. They are unsuitable for critical wake-ups.
 
-**On desktop**, the browser checks calendars every five minutes after a successful read. Reloading clears the in-memory calendar session. Choose **Read calendars** again after reloading. Browser throttling, audio restrictions and sleep can delay or prevent alerts. The calendar bridge requires macOS. Local browser workflows can operate without the bridge.
+**On desktop**, the installed app plays one chime and requests a silent system banner for a timed reminder. Allow Dayline notifications in system settings. Alarms open a ringing screen. In the web version, the browser checks calendars every five minutes after a successful read. Local-only reads end on reload. A device publishing calendars resumes reads if permission is still available and local reads have not been stopped. Browser throttling, audio restrictions and sleep can delay or prevent alerts. The calendar bridge requires macOS. Local browser workflows can operate without the bridge.
 
 **On both devices**, creating notes and tasks and starting focus require Dayline to be active. Missed actions are not reliably replayed. With [Device sync](SYNC.md), saved rules and calendar choices travel between devices. Enable notifications on each device where you want to receive alerts. A rule can sound on both.
 
 The calendar selection and occurrence rules use hashed identifiers. Imported events stay out of personal JSON exports, as do the rules themselves. A workflow can put its message in a notification, a task or a note. Matching titles are excluded by default. If enabled, meeting titles can appear on your lock screen and in exported tasks or notes. Keep sensitive information out of names, filters and messages.
+
+## Alarm sounds
+
+Open a regular alarm or an alarm workflow and choose **Ringtone**. Use Preview on desktop or the play button beside a sound on iPhone. Selecting a sound and saving changes that alarm on its selected devices. Leave the reminder action selected for a simple notification. The sunrise animation follows the amplitude of the chosen sound. Reduce Motion keeps the scene still.
+
+Dayline01 through Dayline20 are mono WAV conversions of the [Clipabay free ringtone pack](https://clipabay.com/free-ringtones) by Black Ribbon Studios. The source pack includes the following dedication. Dayline21 through Dayline50 are original synthesized loops.
+
+CC0 1.0 Universal (public domain dedication)
+
+To the extent possible under law, Black Ribbon Studios has waived all copyright and related or
+neighbouring rights to the files in this pack. You can copy, modify, distribute and use them,
+even for commercial purposes, all without asking permission. No credit needed.
+
+Full legal text: https://creativecommons.org/publicdomain/zero/1.0/legalcode

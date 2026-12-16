@@ -2,10 +2,18 @@ import SwiftUI
 import AppIntents
 import Combine
 import EventKit
+import UserNotifications
+
+final class ReminderPresentation:NSObject,UNUserNotificationCenterDelegate {
+    static let shared=ReminderPresentation()
+    func userNotificationCenter(_ center:UNUserNotificationCenter,willPresent notification:UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner,.list,.sound]
+    }
+}
 
 @main
 struct DaylineApp: App {
-    init() { DaylineShortcuts.updateAppShortcutParameters() }
+    init() { UNUserNotificationCenter.current().delegate=ReminderPresentation.shared; DaylineShortcuts.updateAppShortcutParameters() }
     @StateObject private var store = Store.shared
     @Environment(\.scenePhase) private var phase
     var body: some Scene {
@@ -25,6 +33,13 @@ struct DaylineApp: App {
                 .environmentObject(store)
                 .preferredColorScheme(.dark)
                 .tint(.lime)
+                #if DEBUG && targetEnvironment(simulator)
+                .task {
+                    guard ProcessInfo.processInfo.environment["DAYLINE_SCREEN"]=="alarm" else {return}
+                    try? await Task.sleep(for:.seconds(1))
+                    store.alarmDisplay.present("preview",title:"Morning routine",play:false){store.alarmDisplay.hide()}
+                }
+                #endif
                 .onReceive(Timer.publish(every:1,on:.main,in:.common).autoconnect()) {
                     if phase == .active && store.login != nil && !store.locked { store.tick($0) }
                 }
@@ -39,6 +54,7 @@ struct DaylineApp: App {
                 }
                 .onChange(of:phase,initial:true) { _,next in
                     if next == .background {
+                        store.alarmDisplay.hide()
                         store.sync.stop()
                         if store.login?.biometric==true { store.locked=true }
                         return

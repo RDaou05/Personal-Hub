@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Dayline · Quick view</title>
+<link rel="stylesheet" href="panel.css"><script type="module" src="panel.mjs"></script></head>
+<body>
+<header><img src="../public/icons.svg" width="25" height="25" alt="">Dayline<span class="divider"></span><span id="date"></span><time id="clock"></time>
+<button data-do="open" title="Open Dayline">Open Dayline <i data-icon="Arrow"></i></button>
+<button data-do="hide" title="Dismiss (Esc)" aria-label="Dismiss overlay"><i data-icon="Close"></i></button>
+</header>
+<section id="locked"><h1>Your day, at a glance.</h1><button data-do="open">Open Dayline to sign in <i data-icon="Arrow"></i></button></section>
+<main hidden>
+<div id="agenda">
+<div class="row"><span class="eyebrow" id="relative"></span><span class="grow"></span><button data-do="previous" aria-label="Earlier event"><i data-icon="Left"></i></button><button data-do="next" aria-label="Later event"><i data-icon="Right"></i></button></div>
+<div id="event"></div>
+<div id="ruler"></div>
+<nav aria-label="Quick lists"></nav>
+<div id="rows"></div>
+</div>
+<aside>
+<div class="row"><span class="eyebrow"><i data-icon="Timer"></i> Focus</span><span class="grow"></span><span id="mode"></span></div>
+<div id="dial"><canvas aria-hidden="true"></canvas><strong id="counter"></strong></div>
+<div id="presets"></div>
+<div id="transport"><button id="play"></button><button data-do="reset" aria-label="Reset timer" title="Reset timer"><i data-icon="Reset"></i></button></div>
+</aside>
+</main>
+<form hidden>
+<button type="button" data-do="kind" title="Choose what to create" id="kind" aria-expanded="false" aria-controls="choices"></button>
+<div id="choices" hidden>
+<button type="button" data-do="choose" data-kind="Reminder"><i data-icon="Reminders"></i> Task <kbd>T</kbd></button>
+<button type="button" data-do="choose" data-kind="Note"><i data-icon="Notes"></i> Note <kbd>N</kbd></button>
+<button type="button" data-do="choose" data-kind="Event"><i data-icon="Calendar"></i> Event <kbd>E</kbd></button>
+</div>
+<input aria-label="Quick capture" maxlength="120" required autocomplete="off">
+<button type="button" data-do="date" id="day">Today</button>
+<input type="time" aria-label="Start or alert time" id="when">
+<select id="duration" aria-label="Event length" hidden><option>15m</option><option selected>30m</option><option>45m</option><option>60m</option><option>90m</option></select>
+<span role="status"></span>
+<button type="submit" title="Save (Enter)" aria-label="Save"><i data-icon="Return"></i></button>
+</form></body></html>

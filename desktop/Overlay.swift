@@ -42,6 +42,11 @@ func toggle(){
         }
     }
     let area=display.visibleFrame
+    if CommandLine.arguments.contains("--relay") {
+        print("toggle",Int(area.midX),Int(primary.frame.maxY-area.midY))
+        fflush(stdout)
+        return
+    }
     let width=min(400,area.width),height=min(462,area.height)
     panel.setFrame(NSRect(x:area.midX-width/2,y:area.midY-height/2,width:width,height:height),display:true)
     panel.orderFrontRegardless()
@@ -124,6 +129,11 @@ InstallEventHandler(GetApplicationEventTarget(),{_,_,_ in toggle();return noErr}
 register("Mod+Shift+1")
 DispatchQueue.global().async {
     while let line=readLine(){
+        if CommandLine.arguments.contains("--relay") {
+            let code=line
+            DispatchQueue.main.async { register(code) }
+            continue
+        }
         let payload=try? JSONDecoder().decode(Summary.self,from:Data(line.utf8))
         DispatchQueue.main.async {
             live.day=payload

@@ -8,6 +8,42 @@ import CryptoKit
 @MainActor
 final class Store: ObservableObject {
     @Published private(set) var device: DeviceState
+    private var localEvents:[Item] = []
+    private var localSources:[CalendarChoice] = []
+    var activeFeeds:[String:CalendarFeed] { device.feeds ?? [:] }
+    private func projectCalendars(){
+        let ids=Set(localSources.map(\.id))
+        let extra=activeFeeds.values.filter { !ids.contains($0.id) }
+        events=(localEvents+extra.flatMap(\.items)).map { item in
+            var event=item
+            if let status=WorkStatus.resolve(item,work:device.workCalendar) {
+                event.availability=status.rawValue
+                event.color=device.workColors?[status.rawValue] ?? status.hex
+            } else { event.availability=nil }
+            return event
+        }
+        sources=(localSources+extra.map(\.source)).sorted { $0.label < $1.label }
+    }
+    func shareCalendar(_ source:CalendarChoice, enabled:Bool){
+        guard device.cloudActive==true else { return }
+        let publisher=device.calendarPublisher ?? UUID().uuidString
+        var feeds=activeFeeds
+        if enabled {
+            guard localSources.contains(source),feeds[source.id]==nil else { return }
+            feeds[source.id]=CalendarFeed(source,items:localEvents,publisher:publisher)
+        } else { feeds[source.id]=nil }
+        storeFeeds(feeds,publisher:publisher)
+    }
+    private func storeFeeds(_ feeds:[String:CalendarFeed],publisher:String){
+        guard feeds != activeFeeds else { return }
+        let encoder=JSONEncoder()
+        encoder.outputFormatting=[.withoutEscapingSlashes]
+        guard let data=try? encoder.encode(feeds),data.count<=1600000 || feeds.count<activeFeeds.count else {
+            message="Calendar sync limit reached. Remove a calendar to free space."
+            return
+        }
+        change { $0.feeds=feeds; $0.calendarPublisher=publisher }
+    }
     @Published private(set) var events: [Item] = []
     @Published var syncStatus = "Off"
     lazy var sync = CloudLink(store:self)
@@ -26,11 +62,13 @@ final class Store: ObservableObject {
     func switchTo(_ next:Login?){
         sync.stop()
         scheduling?.cancel()
+        systemRuns=[]; systemPlaying=[]; activeAlarms=[:];alarmDisplay.hide()
+        if next == nil || (login != nil && login?.id != next?.id) { reconcileWorkAlarms(clear:true) }
         if login?.id != next?.id {
             UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
             UNUserNotificationCenter.current().removeAllDeliveredNotifications()
         }
-        events=[]; sources=[]; planned=[]; message=nil
+        localEvents=[]; localSources=[]; events=[]; sources=[]; planned=[]; message=nil
         calendarStatus="Off"; notificationStatus="Off"; eventStore=nil
         login=next
         syncStatus=next==nil ? "Signed out":"Connecting…"
@@ -47,7 +85,10 @@ final class Store: ObservableObject {
             } else {
                 device=DeviceState(workspace:Workspace(name:"Dayline"))
             }
+            device.registerPhone()
             device.cloudActive=device.cloudActive != false
+            try persist(device)
+            projectCalendars()
             if !locked {
                 resume()
                 if device.cloudActive==true { sync.start() }
@@ -78,6 +119,67 @@ final class Store: ObservableObject {
     private var unreadable = false
     private var eventStore: EKEventStore?
     private var scheduling: Task<Void,Never>?
+    @Published var workAlarmStatus="Checking alarms…"
+    let alarmDisplay=AlarmDisplay()
+    private var activeAlarms=[String:String]()
+    private var systemPlaying=Set<String>()
+    func consumeDismissals(){
+        guard let owner=login?.id,!locked else {return}
+        let key="stopped."+owner
+        guard let pending=UserDefaults.standard.dictionary(forKey:key) as? [String:Double] else {return}
+        change { state in
+            for (id,at) in pending where Date.now.milliseconds-at<172800000 {
+                state.signal(id,stop:true,now:Date(milliseconds:at))
+            }
+        }
+        if pending.keys.allSatisfy({device.stops?[$0] != nil}) {UserDefaults.standard.removeObject(forKey:key)}
+    }
+    private func presentAlarms(){
+        guard !locked,login != nil else {alarmDisplay.hide();return}
+        for id in Set(activeAlarms.keys).union((device.fires ?? [:]).keys) {
+            var label:String?
+            if let item=data.list(.alarm).first(where:{ id.split(separator:".").dropLast().joined(separator:".")=="i."+$0.id && device.routes($0.targets) }) {label=item.title}
+            if let rule=routines.first(where:{ $0.enabled && $0.action == .alarm && id.hasPrefix("r."+$0.id+".") && device.routes($0.targets) }) {
+                label=rule.text.isEmpty ? rule.name:rule.text
+            }
+            guard let label,device.stops?[id]==nil else {
+                activeAlarms[id]=nil
+                systemPlaying.remove(id)
+                continue
+            }
+            if systemRuns.contains(id) && device.workRinging==true { systemPlaying.insert(id) }
+            if activeAlarms[id]==nil,let at=device.fires?[id],abs(Date.now.milliseconds-at)<90000 {
+                activeAlarms[id]=label
+            }
+        }
+        guard let id=activeAlarms.keys.sorted().first,let title=activeAlarms[id] else {alarmDisplay.hide();return}
+        let tone=id.hasPrefix("i.") ? data.list(.alarm).first{ id.hasPrefix("i."+$0.id+".") }?.tone : routines.first{ id.hasPrefix("r."+$0.id+".") }?.tone
+        alarmDisplay.present(id,title:title,tone:tone,play:!systemPlaying.contains(id)){ [weak self] in
+            self?.change { $0.signal(id,stop:true) }
+        }
+    }
+    private func trigger(_ alarm:AlarmOccurrence,in state:inout DeviceState){
+        guard state.stops?[alarm.key]==nil else {return}
+        state.signal(alarm.key)
+        activeAlarms[alarm.key]=alarm.body
+    }
+    private var systemRuns=Set<String>()
+    private var alarmQueue:Task<Void,Never>?
+    private func reconcileWorkAlarms(clear:Bool=false){
+        guard #available(iOS 26.0,*) else {return}
+        let previous=alarmQueue
+        previous?.cancel()
+        let owner=clear ? nil:login?.id
+        let runs=owner != nil && device.workRinging==true ? AlarmOccurrence.queue(device,runs:planned,now:.now):[]
+        alarmQueue=Task {
+            await previous?.value
+            guard !Task.isCancelled else { return }
+            let ids=await updateWorkAlarms(runs,owner:owner)
+            guard !Task.isCancelled else {return}
+            systemRuns=ids
+            if owner != nil { scheduleNotificationsOnly() }
+        }
+    }
     private var lastFetch = Date.distantPast
 
     var data:Workspace { device.workspace }
@@ -115,7 +217,9 @@ final class Store: ObservableObject {
         do {
             guard !unreadable else { throw CocoaError(.fileReadCorruptFile) }
             try persist(result)
+            let changedFeeds=result.feeds != device.feeds || result.workColors != device.workColors || result.workCalendar != device.workCalendar
             device = result
+            if changedFeeds { projectCalendars() }
             scheduleNotifications()
             if device.cloudActive == true { sync.changed() }
         } catch { message = "Changes could not be saved. " + error.localizedDescription }
@@ -124,6 +228,7 @@ final class Store: ObservableObject {
         guard !unreadable,device.cloudActive == true else { throw SyncFailure.unavailable }
         try persist(result)
         device = result
+        projectCalendars()
         scheduleNotifications()
     }
     func put(_ item:Item) { change { $0.workspace.put(item) } }
@@ -159,30 +264,28 @@ final class Store: ObservableObject {
             scheduleNotifications()
         }
         if device.calendars && now.timeIntervalSince(lastFetch) >= 300 { refreshCalendars() }
-        var alerts:[String] = []
-        var result = device
-        if timer.running && timer.remaining(now) == 0 {
+        var dirty=false
+        var result=device
+        if timer.running && timer.remaining(now)==0 {
             result.timer.toggle(now:now)
-            alerts.append("Focus session complete")
+            dirty=true
+            report("Focus session complete")
+            AudioServicesPlaySystemSound(1007)
         }
         for (i,item) in data.items.enumerated() where item.sample != true {
-            if item.kind == .alarm, item.enabled, let next = item.next, next <= now.milliseconds {
-                result.workspace.items[i].on = item.recurrence != "Once"
+            if item.kind == .alarm, item.enabled, let next=item.next,next<=now.milliseconds {
+                if now.milliseconds-next<90000 {trigger(AlarmOccurrence(item,Date(milliseconds:next)),in:&result)}
+                result.workspace.items[i].on=item.recurrence != "Once"
                 result.workspace.items[i].prepare(now:now)
-                alerts.append(item.title)
+                dirty=true
             }
-            if item.kind == .reminder, !item.complete, let due = item.alertAt, due <= now.milliseconds {
-                result.workspace.items[i].alertAt = nil
-                alerts.append(item.title)
-            }
-        }
-        if !alerts.isEmpty {
-            change { $0 = result }
-            if !unreadable {
-                report(alerts.joined(separator:"\n"))
-                AudioServicesPlaySystemSound(1007)
+            if item.kind == .reminder,!item.complete,let at=item.alertAt,at<=now.milliseconds {
+                result.workspace.items[i].alertAt=nil
+                dirty=true
             }
         }
+        if dirty {change { $0=result }}
+        presentAlarms()
     }
 
     // Permission requests only originate from explicit user actions.
@@ -199,8 +302,8 @@ final class Store: ObservableObject {
         } catch { message = error.localizedDescription }
     }
     func disableCalendars() {
-        events = []
-        sources = []
+        localEvents=[]; localSources=[]
+        projectCalendars()
         eventStore = nil
         change { $0.calendars = false }
         calendarStatus = "Off"
@@ -238,12 +341,20 @@ final class Store: ObservableObject {
             let local = opaque(c.calendarIdentifier)
             return aliases[local] ?? local
         }
-        sources = available.map {
+        localSources = available.map {
             CalendarChoice(id:sourceKey($0),name:$0.title,provider:$0.source.title)
         }.sorted { $0.label < $1.label }
         var imported:[Item] = []
         for event in store.events(matching:predicate) where event.status != .canceled {
             guard let from = event.startDate, let to = event.endDate else { continue }
+            let availability:WorkStatus
+            switch event.availability {
+            case .busy: availability = .busy
+            case .free: availability = .free
+            case .tentative: availability = .tentative
+            case .unavailable: availability = .away
+            default: availability = .unknown
+            }
             let calendarID = sourceKey(event.calendar)
             let occurrence = event.hasRecurrenceRules || event.isDetached ? (event.occurrenceDate ?? from).timeIntervalSince1970 : 0
             let old = opaque("\(opaque(event.calendar.calendarIdentifier))|\(event.eventIdentifier ?? event.calendarItemIdentifier)|\(occurrence)")
@@ -257,12 +368,20 @@ final class Store: ObservableObject {
                 let finish = event.isAllDay || to >= next ? nil : Day.time(to)
                 let item = Item(id:key+Day.key(d),kind:.event,title:event.title ?? "Busy",date:Day.key(d),
                                 time:time,end:finish,source:event.calendar.title,calendarID:calendarID,
-                                eventKey:key,starts:from.milliseconds,ends:to.milliseconds)
+                                eventKey:key,starts:from.milliseconds,ends:to.milliseconds,availability:availability.rawValue)
                 imported.append(item)
                 d = next
             } while d < to && d < end
         }
-        events = imported
+        localEvents = imported
+        projectCalendars()
+        if let publisher=device.calendarPublisher,device.cloudActive==true {
+            var feeds=activeFeeds
+            for source in localSources where feeds[source.id]?.publisher==publisher {
+                feeds[source.id]=CalendarFeed(source,items:imported,publisher:publisher)
+            }
+            storeFeeds(feeds,publisher:publisher)
+        }
         let migrated = routines.map { original in
             var rule = original
             if let id = rule.eventID, let shared = aliases[id] { rule.eventID = shared }
@@ -303,6 +422,7 @@ final class Store: ObservableObject {
     }
     func resume() {
         guard login != nil, !locked else { return }
+        consumeDismissals()
         // iOS handles queued notifications while suspended. Do not replay them.
         planned = []
         refreshCalendars()
@@ -310,7 +430,13 @@ final class Store: ObservableObject {
         scheduleNotifications()
     }
     func scheduleNotifications() {
+        presentAlarms()
         planned = RoutinePlan.make(routines,items:data.items+events,work:device.workCalendar,timer:timer,now:.now,pending:planned)
+        scheduling?.cancel()
+        if #available(iOS 26.0,*) { reconcileWorkAlarms() }
+        else { scheduleNotificationsOnly() }
+    }
+    private func scheduleNotificationsOnly(){
         guard device.alerts else { return }
         scheduling?.cancel()
         scheduling = Task {
@@ -322,7 +448,7 @@ final class Store: ObservableObject {
                 return
             }
             var requests:[(Date,UNNotificationRequest)] = []
-            let entries = AlertPlan.make(data.items,timer:timer,now:.now) + planned.filter { $0.routine.action.alert }.prefix(60).map(\.notification)
+            let entries = AlertPlan.make(data.items,timer:timer,now:.now) + planned.filter { $0.routine.action == .notify }.prefix(60).map(\.notification)
             for entry in entries {
                 let content = UNMutableNotificationContent()
                 content.title = "Dayline · " + entry.kind
@@ -370,15 +496,22 @@ extension Store {
     }
     func perform(_ runs:[Run]) {
         var messages:[String] = []
-        var sound = false
         var result = device
         var changed = false
         for run in runs {
             let rule = run.routine
             switch rule.action {
-            case .notify,.alarm:
-                messages.append(run.body)
-                sound = sound || rule.action == .alarm || rule.sound
+            case .alarm:
+                trigger(AlarmOccurrence(run),in:&result)
+                changed=true
+            case .notify:
+                if device.alerts && [.manual,.complete].contains(rule.trigger) {
+                    let content=UNMutableNotificationContent()
+                    content.title="Dayline · Reminder"
+                    content.body=run.body
+                    if rule.sound {content.sound = .default}
+                    UNUserNotificationCenter.current().add(UNNotificationRequest(identifier:UUID().uuidString,content:content,trigger:nil))
+                }
             case .note,.reminder:
                 let note = rule.action == .note
                 var item = Item.draft(note ? .note:.reminder,day:.now)
@@ -408,6 +541,5 @@ extension Store {
         }
         if changed { change { $0 = result } }
         if !messages.isEmpty { report(messages.joined(separator:"\n")) }
-        if sound { AudioServicesPlaySystemSound(1007) }
     }
 }

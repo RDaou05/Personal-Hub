@@ -15,3 +15,9 @@ if [ "$arch" = arm64 ]; then
   "$app/Contents/MacOS/Dayline" --dayline-smoke
 fi
 ditto -c -k --keepParent "$app" "dist/Dayline-$version-$arch.zip"
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+ditto "$app" "$stage/Dayline.app"
+ln -s /Applications "$stage/Applications"
+hdiutil create -quiet -volname Dayline -srcfolder "$stage" -format UDZO "dist/Dayline-$version-$arch.dmg"
+hdiutil verify -quiet "dist/Dayline-$version-$arch.dmg"

@@ -104,7 +104,13 @@ struct Alarms:View {
                 }
                 Button { nav.add(.alarm) } label: { Label("Add alarm",systemImage:"plus") }
             } footer: {
-                Text("These are Dayline alerts. For delivery outside the app, enable notifications in Settings. Silent mode and Focus can silence them.")
+                Text("Tap an alarm to choose where it rings. Open Dayline on each device to register it with sync.")
+            }.listRowBackground(Color.card)
+            Section("This phone"){ AlarmAccess() }.listRowBackground(Color.card)
+            Section("My devices"){
+                ForEach((store.device.devices ?? [:]).keys.sorted(),id:\.self){ id in
+                    LabeledContent((store.device.devices?[id] ?? "")+" · "+id.prefix(4).uppercased(),value:id==store.device.calendarPublisher ? "This phone":"")
+                }
             }.listRowBackground(Color.card)
             NavigationLink("Alert settings") { SettingsScreen() }.listRowBackground(Color.card)
         }.canvasBackground().refreshable { await store.refreshWorkspace() }.navigationTitle("Alarms")

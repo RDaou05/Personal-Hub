@@ -3,6 +3,7 @@ import SwiftUI
 struct WorkCalendar: View {
     @EnvironmentObject var store:Store
     @State private var confirm = false
+    @State private var removing:CalendarChoice?
     var body:some View {
         Form {
             Section("Share from work") {
@@ -13,8 +14,9 @@ struct WorkCalendar: View {
                     .foregroundStyle(.secondary)
             }.font(.subheadline)
             Section {
+                NavigationLink("Colors & alarms") { WorkPreferences() }
                 LabeledContent("Calendar access",value:store.calendarStatus)
-                if store.device.calendars {
+                if !store.sources.isEmpty {
                     Picker("Work calendar",selection:Binding(get:{store.work?.id ?? ""},set:{ id in
                         store.change { $0.workCalendar = id.isEmpty ? nil:id }
                     })) {
@@ -30,13 +32,35 @@ struct WorkCalendar: View {
                         let count = Set(store.events.filter { $0.calendarID == work.id }.compactMap(\.eventKey)).count
                         LabeledContent("Work events in range",value:"\(count)")
                     }
+                }
+                if store.device.calendars {
                     Button("Refresh events") { store.refreshCalendars() }
-                    Button("Stop reading and clear events",role:.destructive) { store.disableCalendars() }
+                    Button("Stop local reads",role:.destructive) { store.disableCalendars() }
                 } else {
                     Button("Read iPhone calendars") { confirm = true }
                 }
             } footer: {
                 Text("Your selection targets Work workflows. Use Work only in Calendar to check your selection. Dayline only reads. Open the app to refresh events and reschedule alerts after changes.")
+            }
+            Section {
+                if store.sources.isEmpty { Text("Read calendars above or sync one from another device.") }
+                ForEach(store.sources) { source in
+                    let feed=store.activeFeeds[source.id]
+                    VStack(alignment:.leading,spacing:5) {
+                        Text(source.label)
+                        if let feed {
+                            Text(feed.publisher == store.device.calendarPublisher ? (store.device.calendars ? "From this iPhone":"Local reads stopped"):"From another device").font(.caption).foregroundStyle(.secondary)
+                            Button("Remove cloud copy",role:.destructive) { removing=source }
+                        } else {
+                            Button("Sync calendar") { store.shareCalendar(source,enabled:true) }
+                        }
+                    }.disabled(store.device.cloudActive != true)
+                }
+            } header:{ Text("Calendar sync") } footer:{
+                Text("Sync calendar names, providers, event titles and times to your Dayline account. Share only calendars you’re allowed to copy. Stopping local reads keeps the latest cloud copy.")
+            }
+            .confirmationDialog("Remove this calendar from Dayline on every device? The original calendar stays intact.",isPresented:Binding(get:{removing != nil},set:{if !$0 {removing=nil}}),presenting:removing){ source in
+                Button("Remove cloud copy",role:.destructive){store.shareCalendar(source,enabled:false)}
             }
             NavigationLink("Configure workflows") { Workflows() }
         }.navigationTitle("Work calendar").navigationBarTitleDisplayMode(.inline)
@@ -168,9 +192,11 @@ struct RoutineEditor:View {
     @State private var hours = false
     @State private var after = false
     @State private var amount = ""
+    var wasAlarm:Bool { store.routines.contains{$0.id==rule.id && $0.action == .alarm} }
     var existing:Bool { store.routines.contains { $0.id == rule.id } }
     var value:Int? { Int(amount) }
     var valid:Bool {
+        if rule.action == .alarm && rule.targets?.isEmpty==true {return false}
         if rule.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { return false }
         if rule.trigger != .manual && rule.days.isEmpty { return false }
         if rule.trigger.timed && !(0...(hours ? 720:43200)).contains(value ?? -1) { return false }
@@ -184,6 +210,7 @@ struct RoutineEditor:View {
     var time:Binding<Date> { Binding(get:{Day.date(Day.key(),at:rule.clock) ?? .now},set:{rule.clock = Day.time($0)}) }
     var prepared:Routine {
         var copy = rule
+        copy.targets=rule.action == .alarm ? store.device.destinations(rule.targets,existing:wasAlarm):nil
         if rule.trigger.timed && valid { copy.offset = (value ?? 0)*(hours ? 60:1)*(after ? 1 : -1) }
         if !rule.trigger.event || copy.scope != "event" { copy.eventID = nil }
         if !rule.trigger.event || copy.scope != "source" { copy.sourceID = nil }
@@ -194,12 +221,13 @@ struct RoutineEditor:View {
         Picker("Calendar",selection:$rule.scope) {
             if rule.eventID != nil { Text("This occurrence").tag("event") }
             Text("Work calendar").tag("work")
+            ForEach(WorkStatus.allCases,id:\.self) { status in Text("Work · "+status.label).tag(status.scope) }
             Text("All calendars").tag("all")
             Text("Choose device calendar").tag("source")
             Text("Dayline only").tag("local")
             ForEach(["Personal","Work","Health"],id:\.self) { Text("Dayline · "+$0) }
         }
-        if rule.scope == "work" { Text(store.work?.label ?? "Waiting for work calendar setup.").foregroundStyle(.secondary) }
+        if rule.scope == "work" || rule.workStatus != nil { Text(store.work?.label ?? "Waiting for work calendar setup.").foregroundStyle(.secondary) }
         if rule.scope == "source" {
             Picker("Source",selection:$rule.sourceID) {
                 Text("Choose").tag(String?.none)
@@ -288,6 +316,10 @@ struct RoutineEditor:View {
                         if rule.action == .notify { Toggle("Sound",isOn:$rule.sound) }
                     }
                 }
+                if rule.action == .alarm {
+                    Section {ToneLink(tone:$rule.tone)}
+                    AlarmDevices(targets:$rule.targets,existing:wasAlarm)
+                }
                 Section {
                     if valid && rule.enabled, let next = store.preview([prepared]).first {
                         LabeledContent("Next run",value:next.date.formatted(date:.abbreviated,time:.shortened))
@@ -297,7 +329,7 @@ struct RoutineEditor:View {
                         Text("No upcoming match. Examples never run.").foregroundStyle(.secondary)
                     }
                     if rule.action.alert {
-                        Text("Background delivery needs notifications enabled. Alarms use standard iOS sounds and can be silenced by Focus or Silent mode.").font(.footnote)
+                        Text(rule.action == .alarm ? "Dismiss to stop this occurrence on connected devices.":"Background delivery needs notifications enabled. Alerts can be silenced by Focus or Silent mode.").font(.footnote)
                     } else if rule.action != .shortcut {
                         Text("Dayline needs to be open for this action. Created tasks and notes are saved locally and can appear in exports.").font(.footnote)
                     }
@@ -318,5 +350,75 @@ struct RoutineEditor:View {
                 Button("Delete",role:.destructive) { store.change { $0.routines?.removeAll { $0.id == rule.id } };dismiss() }
             }
         }
+    }
+}
+
+extension WorkStatus {
+    func tint(_ hex:String?) -> Color {
+        let value=Int((hex ?? self.hex).dropFirst(),radix:16) ?? 0x83c3ff
+        return Color(.sRGB,red:Double(value>>16)/255,green:Double(value>>8 & 255)/255,blue:Double(value & 255)/255)
+    }
+    var glyph:String {
+        switch self {
+        case .busy: "briefcase.fill"
+        case .tentative: "clock"
+        case .free: "checkmark"
+        case .away: "arrow.up.right"
+        case .elsewhere: "globe"
+        case .unknown: "calendar"
+        }
+    }
+}
+
+struct WorkPreferences:View {
+    @EnvironmentObject private var store:Store
+    @State private var editing:Routine?
+    func tint(_ status:WorkStatus) -> Binding<Color> {
+        Binding(get:{status.tint(store.device.workColors?[status.rawValue])},set:{ color in
+            var r:CGFloat=0,g:CGFloat=0,b:CGFloat=0,a:CGFloat=0
+            guard UIColor(color).getRed(&r,green:&g,blue:&b,alpha:&a) else {return}
+            let rgb=[r,g,b].map{Int((min(1,max(0,$0))*255).rounded())}
+            var colors=store.device.workColors ?? [:]
+            colors[status.rawValue]=String(format:"#%02x%02x%02x",rgb[0],rgb[1],rgb[2])
+            store.change { $0.workColors=colors }
+        })
+    }
+    var body:some View {
+        Form {
+            Section {
+                AlarmAccess()
+                if store.work==nil { Text("Select your work calendar first to schedule alarms.") }
+                Text("Choose 5 or 30 minutes before the start, or set a custom time. Add an alarm for each lead time. Each can have its own weekdays, message, repeats and title filter.").font(.footnote).foregroundStyle(.secondary)
+            } footer:{
+                Text("Reopen Dayline to refresh changes and upcoming alarms.")
+            }
+            ForEach(WorkStatus.allCases,id:\.self) { status in
+                Section {
+                    ColorPicker(selection:tint(status),supportsOpacity:false) {
+                        Label(status.label,systemImage:status.glyph)
+                    }
+                    ForEach(store.routines.filter{$0.scope==status.scope && $0.action == .alarm && $0.trigger.event}) { rule in
+                        Button { editing=rule } label:{
+                            VStack(alignment:.leading){
+                                Text(rule.name)
+                                Text((rule.enabled ? "":"Paused · ")+rule.description).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    if store.work != nil {
+                        HStack {
+                            ForEach([5,30,0],id:\.self) { n in
+                                Button(n==0 ? "Custom":"\(n) min") {
+                                    editing=Routine(name:status.label+" · Work alarm",trigger:.start,action:.alarm,scope:status.scope,
+                                        offset:n==0 ? -15 : -n,text:status.label+" · Work calendar",repeats:1)
+                                }.buttonStyle(.bordered).accessibilityLabel(n==0 ? "Custom alarm":"Alarm \(n) minutes before")
+                            }
+                        }
+                    }
+                }
+            }
+            Button("Reset colors") { store.change { $0.workColors=[:] } }
+        }.navigationTitle("Colors & alarms").navigationBarTitleDisplayMode(.inline)
+        .sheet(item:$editing) { RoutineEditor(rule:$0) }
     }
 }

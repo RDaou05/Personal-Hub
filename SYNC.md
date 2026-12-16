@@ -21,11 +21,22 @@ Use a single Dayline tab for editing. Run `node server.mjs --calendar --cloud` f
 
 ## What travels
 
+- Registered installations, alarm destinations, and short-lived ring and dismissal signals. Ring signals expire after two minutes and dismissals after two days on the next sync. Device registrations persist across sign-outs.
+- Work status colors, availability labels in selected calendar feeds and status-specific alarm rules. The iPhone system alarm switch and permissions stay on each device.
 - Personal events, tasks and reminders, completion, deadlines, goals, notes, pins, colors, alarms, repeat rules, workflows, enabled states, focus time and deletions.
 - Profile name, visible sections, animation preference, notes layout, task grouping, desktop overlay shortcut, selected work calendar, calendar filters for workflows, Work only and Month / Agenda.
-- Dayline skips examples, unsaved edits, imported Apple Calendar rows and permission grants. A matching event title explicitly copied into a generated note or reminder becomes part of that personal record. Keep your employer’s sharing rules in mind.
-- Connect Apple Calendar on each device and grant notifications locally if wanted. Dayline matches a unique calendar by provider, type and title. Duplicate calendar names under the same provider stay device-specific. If the provider labels differ, or a provider does not supply consistent event identifiers, confirm the calendar and one-off alerts on each device. Read calendars again after a desktop reload to update any old device identifiers.
+- Calendar feeds are optional. Dayline skips examples, drafts, unselected external calendars and permission grants. A title copied into a personal note or reminder remains there after its calendar is disconnected.
 - Workflow configurations travel together. Apple Shortcuts run on iPhone. Scheduled note and task creation use a shared ID to avoid two copies of the same run. Alerts can sound on both devices.
+
+## Sync an external calendar
+
+Use the device that already sees the calendar in Apple Calendar. On Mac, open your profile → Connections → Read calendars. On iPhone, open Library → Settings & transfer → Calendar sync & work calendar → Read iPhone calendars. Choose **Sync calendar** beside each source you want to send. Check your organization’s sharing rules before enabling work calendars. Sign in with the same Dayline account on the receiving device. Calendar permission is only needed where Dayline reads Apple Calendar.
+
+Dayline copies the calendar name and provider, hashed calendar and occurrence identifiers, event titles, display dates and times, and original start and end timestamps. It excludes event descriptions, URLs, locations and attendees as separate fields. Data in the title itself is included. These copies are read-only, excluded from JSON exports and stored in your account cache and encrypted AWS storage. Notifications still require permission on each receiving device.
+
+The device that enabled a calendar publishes the latest successful read, covering two months back through one year ahead. The Mac polls every five minutes while running. Open the iPhone app for updates if it is the source. Pulling to refresh on another device retrieves the latest published version. Matching local calendars take precedence on that device. Matching uses provider, type and calendar name. Differences in provider labels or duplicate names can prevent matching.
+
+Use **Stop local reads** to pause the local calendar connection. The last published copy remains. **Remove cloud copy** removes that feed from the live account after sync, leaving the original and any independent local reads intact. Offline devices update when they reconnect. To switch publishers, remove the feed, wait for the removal to sync and enable it again on the new publisher. Keep feeds under 1.6 MB combined on the publishing client.
 
 ## Delivery and recovery
 

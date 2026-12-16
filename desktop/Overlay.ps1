@@ -1,3 +1,4 @@
+param([switch]$Relay)
 $ErrorActionPreference = 'Stop'
 Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing,System.Web.Extensions -TypeDefinition @'
 using System;
@@ -17,6 +18,7 @@ public class DaylineGlance : Form {
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr h,int id,uint mods,uint key);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr h,int id);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    public static bool relay;
     string key;
     Snapshot day;
     protected override bool ShowWithoutActivation { get { return true; } }
@@ -33,6 +35,10 @@ public class DaylineGlance : Form {
             if(Visible)Hide();else{
                 IntPtr active=GetForegroundWindow();
                 Rectangle area=(active==IntPtr.Zero ? Screen.FromPoint(Cursor.Position) : Screen.FromHandle(active)).WorkingArea;
+                if(relay){
+                    Console.WriteLine("toggle "+(area.Left+area.Width/2)+" "+(area.Top+area.Height/2));
+                    return;
+                }
                 int width=Math.Min(400,area.Width),height=Math.Min(430,area.Height);
                 SetBounds(area.Left+(area.Width-width)/2,area.Top+(area.Height-height)/2,width,height);
                 Show();
@@ -74,6 +80,11 @@ public class DaylineGlance : Form {
         var thread=new Thread(()=>{
             string line;
             while((line=Console.ReadLine())!=null){
+                if(relay){
+                    string code=line;
+                    BeginInvoke(new Action(()=>Bind(code)));
+                    continue;
+                }
                 Snapshot next=new JavaScriptSerializer().Deserialize<Snapshot>(line);
                 BeginInvoke(new Action(()=>{day=next;if(day==null)Hide();else Bind(day.key);Invalidate();}));
             }
@@ -87,4 +98,5 @@ public class DaylineGlance : Form {
     }
 }
 '@
+[DaylineGlance]::relay=$Relay.IsPresent
 [DaylineGlance]::Run()

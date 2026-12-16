@@ -50,7 +50,8 @@ export function samples(date){
   return rows.map((x,i)=>({...x,id:'example'+i,sample:true}))
 }
 
-export function eventStyle({category,title}){
+export function eventStyle({category,title,workType}){
+  if(Object.hasOwn(availabilityTypes,workType))return ['availability-'+workType,availabilityTypes[workType][2]]
   if(!category)return ['sky','Calendar']
   if(category==='Health')return ['lime','Health']
   if(/design|sketch|prototype/i.test(title))return ['sky','Design']
@@ -136,6 +137,8 @@ export function accepts(rule,x,work){
   if(x.sample||!x.title.toLowerCase().includes((rule.keyword||'').toLowerCase()))return false
   if(!calendarSignal(rule.trigger))return x.kind==='Reminder'&&(rule.priority==='Any'||x.priority===rule.priority)
   if(x.kind!=='Event'||(!rule.allDay&&!x.time))return false
+  const type=workScope(rule.scope)
+  if(type)return !!work&&work===x.calendarID&&workStatus(x,work)===type
   switch(rule.scope){
     case 'all':return true
     case 'event':return rule.eventID===(x.eventKey||x.id)
@@ -150,7 +153,7 @@ export function describeRule(rule){
   const n=Math.abs(offset)
   const amount=n%60?n+'m':n/60+'h'
   const lead=n?amount+(offset<0?' before':' after'):'On time'
-  const target=({work:'Work calendar',all:'All calendars',local:'Dayline',source:'Selected calendar',event:'One event'})[scope]||'Dayline · '+scope
+  const target=workScope(scope)?'Work · '+availabilityTypes[workScope(scope)][0]:({work:'Work calendar',all:'All calendars',local:'Dayline',source:'Selected calendar',event:'One event'})[scope]||'Dayline · '+scope
   return [signals[trigger],calendarSignal(trigger)&&target,timedSignal(trigger)&&lead,trigger==='clock'&&rule.clock,rule.action==='shortcut'?'Apple Shortcut · iPhone':effects[rule.action]].filter(Boolean).join(' · ')
 }
 export function planRuns(rules,items,work,timer,now=Date.now(),pending=[]){
@@ -200,4 +203,25 @@ export function webDestination(value){
     if(url.protocol==='https:'&&!url.username&&!url.password)return url.href
   }catch{}
   return ''
+}
+
+export const availabilityTypes={
+  busy:['Busy','#ff8d95','Work'],tentative:['Tentative','#ffc46b','Clock'],
+  away:['Away','#bb9aff','Arrow'],free:['Free','#75e4ac','Check'],
+  elsewhere:['Working elsewhere','#6ed9e3','Globe'],unknown:['Other','#83c3ff','Calendar']
+}
+const statusLabels=new Map([['busy','busy'],['free','free'],['tentative','tentative'],['away','away'],['out of office','away'],['out of the office','away'],['oof','away'],['ooo','away'],['unavailable','away'],['working elsewhere','elsewhere'],['working remotely','elsewhere']])
+export function workStatus(x,work){
+  if(!x.calendarID||!x.source||(work&&x.calendarID!==work))return
+  const label=x.title.trim().toLowerCase().replace(/[-_ ]+/g,' ')
+  if(label==='busy' && work && x.availability!=='unknown' && Object.hasOwn(availabilityTypes,x.availability))return x.availability
+  return statusLabels.get(label) || (work?(Object.hasOwn(availabilityTypes,x.availability)?x.availability:'unknown'):undefined)
+}
+export function workHex(colors,status){
+  const color=colors?.[status]
+  return /^#[0-9a-f]{6}$/i.test(color)?color:availabilityTypes[status][1]
+}
+export function workScope(scope){
+  const status=scope?.startsWith('work.')?scope.slice(5):''
+  return Object.hasOwn(availabilityTypes,status)?status:null
 }

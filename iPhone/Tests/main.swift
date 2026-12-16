@@ -50,8 +50,8 @@ check(timer.display(now.addingTimeInterval(95)) == "23:54","resume")
 var reminder = Item(kind:.reminder,title:"Pickup",date:"2026-12-16",time:"14:45")
 reminder.prepare(now:now)
 let requests = AlertPlan.make(phone.items+[reminder],timer:timer,now:now)
-check(requests.count == 7 && Set(requests.map(\.id)).count == 7, "unique weekday, focus and reminder notifications")
-check(requests.compactMap { $0.components.weekday } == [2,3,4,5,6],"weekends excluded")
+check(requests.count == 2 && Set(requests.map(\.id)).count == 2, "only focus and reminder use notifications")
+check(!requests.contains{$0.kind=="Alarm"},"alarms never use ordinary notifications")
 timer.reset(45)
 check(!timer.running && timer.display(now) == "45:00","duration reset")
 check(AlertPlan.make(Workspace.examples(now:now).items,timer:timer,now:now).isEmpty,"examples do not alert")
@@ -115,11 +115,17 @@ let synced=try SyncRecords.receive(wire,before:SyncRecords.encode(blank),revisio
 check(synced.workspace.items.count==5 && synced.routines?.count==30,"desktop items and every workflow template arrive together")
 check(synced.workspace.list(.goal)[0].value==2 && synced.workspace.list(.alarm)[0].recurrence=="Daily","numeric goals and alarm repeat settings")
 check(synced.workCalendar==String(repeating:"a",count:64) && synced.workOnly==true && synced.calendarMode=="Agenda","portable calendar preferences")
-check(!synced.alerts && !synced.calendars && !wire.values.joined().contains("Not in sync"),"permissions, examples and imported events stay local")
+check(!synced.alerts && !synced.calendars && !wire.values.joined().contains("Not in sync"),"permissions, examples and unselected events stay local")
 check(synced.routines?.first(where:{$0.name=="Weekly review"})?.days==[6],"Friday retains its weekday across platforms")
 check(synced.timer.end?.milliseconds==1800000000000 && synced.workspace.preferences.compact,"focus and layout sync")
 check(synced.workspace.name=="Test" && synced.noteMode=="List" && synced.taskOrder=="Priority" && synced.shortcut=="Mod+Shift+K","profile and desktop settings arrive together")
 let encoded=try SyncRecords.encode(synced)
+let feed=synced.feeds![synced.workCalendar!]!
+check(feed.items.first?.title=="Synced meeting" && feed.items.first?.source=="Work","desktop feed arrives as read-only events without calendar access")
+check(feed.items.first?.calendarID==synced.workCalendar && !synced.calendars,"remote work filter requires no local permission")
+check(CalendarFeed(feed.source,items:feed.items,publisher:feed.publisher)==feed,"iPhone calendar round trip")
+let removedFeed=try SyncRecords.receive(wire.filter{!$0.key.hasPrefix("c:")},before:encoded,revision:8,api:"demo",current:synced)
+check(removedFeed.feeds?.isEmpty==true && removedFeed.workspace.items.count==5,"cloud calendar removal leaves personal items intact")
 let clean=SyncRecords.request(encoded,cursor:synced.cursor!)
 check(clean.changes.isEmpty,"sync does not echo received changes")
 var editing=synced
@@ -134,6 +140,17 @@ check(retry.changes==resumed.changes,"offline changes survive relaunch")
 let oldState=try JSONDecoder().decode(DeviceState.self,from:JSONEncoder().encode(blank))
 check(oldState.cloudActive==nil && oldState.cursor==nil,"existing local workspaces remain unpaired")
 let ask=DaylineRequest.fallback
+for phrase in ["On Dayline, set a task for 5 PM to clean dishes.", "In Day Line set a task for 5 p.m. to clean dishes", "Set a task to clean dishes at 5 PM in Dayline", "Remind me at 5 PM to clean dishes"] {
+    let plan=ask(phrase)
+    check(plan?.action == .reminder && plan?.title=="clean dishes" && plan?.start.map(Day.time)=="17:00","task and time: "+phrase)
+}
+for answer in ["clean dishes at 5 PM","for 5 PM to clean dishes","5 PM to clean dishes"] {
+    let plan=DaylineRequest.task(answer,allowAnswer:true)
+    check(plan?.title=="clean dishes" && plan?.start.map(Day.time)=="17:00","task reply: "+answer)
+}
+check(DaylineRequest.task("5 PM",allowAnswer:true)==nil,"ask again for missing title")
+check(DaylineRequest.task("buy a gift for Sam at 5 PM",allowAnswer:true)?.title=="buy a gift for Sam","keep title prepositions")
+check(ask("On Dayline, don't set a task for 5pm to clean dishes")==nil,"reject negated task")
 check(ask("Block off Friday at 2 PM for a half hour to plan the trip")?.number==30,"flexible event duration")
 check(ask("give me 20 minutes to focus")?.number==20,"freeform focus")
 check(ask("Remind me in 20 minutes to call Mom")?.title=="call Mom","relative reminder title")
@@ -143,4 +160,52 @@ check(ask("log 3 for my reading goal")?.action == .addProgress,"goal increment")
 check(ask("set the target of my steps goal to 50")?.title=="steps","change goal target")
 check(ask("jot down call Sam tomorrow")?.title=="call Sam tomorrow","note preserves date")
 check(ask("don't schedule lunch tomorrow")==nil,"reject negative request")
+check(synced.workColors?["tentative"]=="#123abc" && feed.items.first?.availability=="tentative","work palette and availability travel together")
+var workBlock=shared
+workBlock.title="Out of Office"
+workBlock.availability="busy"
+check(WorkStatus.resolve(workBlock,work:"work-id") == .away,"exact Outlook status overrides generic busy")
+let busyRules=[30,5].map { minutes in
+    var rule=Routine.templates[1]
+    rule.id="busy-\(minutes)"
+    rule.scope="work.busy"
+    rule.repeats=1
+    rule.offset = -minutes
+    return rule
+}
+check(plan(busyRules,[workBlock]).isEmpty,"away stays silent")
+workBlock.title="Busy"
+check(plan(busyRules,[workBlock]).map(\.date)==[-1800,-300].map{start.addingTimeInterval(Double($0))},"two alarms for a busy block")
+workBlock.availability="tentative"
+check(plan(busyRules,[workBlock]).isEmpty,"status change drops alarms")
+check(ask("Hey Siri, ask Dayline to take a note to wash the dishes")?.title=="wash the dishes","Siri note example")
+var routed=DeviceState(workspace:Workspace(name:"Test"))
+routed.registerPhone()
+let here=routed.calendarPublisher!
+let otherDevice=UUID().uuidString
+routed.devices?[otherDevice]="Mac"
+check(routed.destinations(nil,existing:false)==[here],"creation selects only this phone")
+var clockAlarm=Item.draft(.alarm,day:now)
+clockAlarm.title="Morning"
+clockAlarm.recurrence="Weekdays"
+clockAlarm.targets=[otherDevice]
+clockAlarm.prepare(now:now)
+routed.workspace.put(clockAlarm)
+check(AlarmOccurrence.queue(routed,runs:[],now:now).isEmpty,"Mac-only alarm is silent on phone")
+routed.routines=busyRules
+routed.routines?[0].targets=[otherDevice]
+let reloaded=try SyncRecords.decode(SyncRecords.encode(routed),into:routed)
+check(reloaded.workspace.items.first?.targets==[otherDevice] && reloaded.routines?.contains{$0.targets==[otherDevice]}==true,"alarm and workflow targets survive editing on phone")
+clockAlarm.targets=[otherDevice,here]
+routed.workspace.put(clockAlarm)
+let queue=AlarmOccurrence.queue(routed,runs:[],now:now)
+check(queue.count==30 && queue.allSatisfy{!Day.calendar.isDateInWeekend($0.date)},"upcoming system alarms skip weekends")
+routed.signal(queue[0].key,stop:true,now:now)
+check(AlarmOccurrence.queue(routed,runs:[],now:now).first?.key==queue[1].key,"remote stop leaves next occurrence intact")
+let bursts=plan([alarm]).map(AlarmOccurrence.init)
+check(Set(bursts.map(\.key)).count==1,"dismissal covers all repeats of the same workflow alarm")
+check(synced.workspace.list(.alarm).first?.tone=="Dayline17" && synced.routines?.first(where:{$0.action == .alarm})?.tone=="Dayline49","ringtone selection survives desktop sync")
+clockAlarm.tone="Dayline20"
+routed.workspace.put(clockAlarm)
+check(AlarmOccurrence.queue(routed,runs:[],now:now).first?.tone=="Dayline20","alarm queue uses the selected ringtone")
 print("\(count) phone model checks passed")

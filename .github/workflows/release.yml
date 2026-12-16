@@ -39,16 +39,17 @@ jobs:
         run: npm run release -- --win nsis --x64
       - uses: actions/upload-artifact@v7
         with:
-          name: desktop-${{ runner.os }}
+          name: dayline-${{ runner.os }}
           compression-level: 0
           if-no-files-found: error
           path: |
+            dist/*.dmg
             dist/*.zip
             dist/*.exe
             dist/*.blockmap
             dist/latest.yml
   release:
-    needs: desktop
+    needs: [desktop, iphone]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -59,7 +60,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: bundles
-          pattern: desktop-*
+          pattern: dayline-*
           merge-multiple: true
       - uses: actions/attest@v4
         with:
@@ -70,13 +71,16 @@ jobs:
         run: |
           tag="v1.0.$GITHUB_RUN_NUMBER"
           test -s bundles/latest.yml
+          test -s "bundles/Dayline-${tag#v}-arm64.dmg"
+          test -s "bundles/Dayline-${tag#v}-x64.dmg"
+          test -s "bundles/Dayline-${tag#v}-iphone.zip"
           test -s "bundles/Dayline-${tag#v}-arm64.zip"
           test -s "bundles/Dayline-${tag#v}-x64.zip"
           installer=$(awk '/^path: /{print $2}' bundles/latest.yml)
           test "$installer" = "Dayline-Setup-${tag#v}.exe"
           test -s "bundles/$installer.blockmap"
           test "$(openssl dgst -sha512 -binary "bundles/$installer" | openssl base64 -A)" = "$(awk '/^sha512: /{print $2}' bundles/latest.yml)"
-          gh release create "$tag" bundles/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "Dayline ${tag#v}" --notes "Personal builds for macOS 14+ and Windows x64. macOS builds are ad hoc signed and not notarized. Windows builds are unsigned. See DESKTOP.md for installation and update requirements."
+          gh release create "$tag" bundles/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "Dayline ${tag#v}" --notes "Personal builds for macOS 14+ and Windows x64. macOS builds are ad hoc signed and not notarized. Windows builds are unsigned. iPhone zip is an unsigned build for local development signing only. See DESKTOP.md for installation and update requirements."
   iphone:
     if: github.ref == 'refs/heads/main'
     runs-on: macos-26
@@ -90,6 +94,20 @@ jobs:
           node-version: 24
       - run: sh iPhone/Tests/run.sh
       - run: xcodebuild -quiet -project iPhone/Dayline.xcodeproj -scheme Dayline -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+      - name: Build unsigned iPhone app for local signing
+        run: |
+          set -eu
+          base="$RUNNER_TEMP/DaylineDevice"
+          xcodebuild -quiet -project iPhone/Dayline.xcodeproj -scheme Dayline -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$base" CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$((1000+GITHUB_RUN_NUMBER))" build
+          app="$base/Build/Products/Release-iphoneos/Dayline.app"
+          test -s "$app/Dayline50.wav"
+          test ! -e "$app/embedded.mobileprovision"
+          ditto -c -k --keepParent "$app" "Dayline-1.0.$GITHUB_RUN_NUMBER-iphone.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dayline-iphone
+          path: Dayline-*-iphone.zip
+          if-no-files-found: error
       - name: Upload to TestFlight when configured
         env:
           ASC_KEY: ${{ secrets.ASC_KEY }}
