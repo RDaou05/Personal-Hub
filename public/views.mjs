@@ -594,10 +594,11 @@ export function workflowForm(r,state){
   const select=(key,label,entries)=>`<label>${label}<select name="${key}">${Object.entries(entries).map(([v,t])=>
     `<option value="${esc(v)}" ${v===r[key]?'selected':''}>${esc(t)}</option>`).join('')}</select></label>`
   const check=(key,label)=>`<label class="choice"><input type="checkbox" name="${key}" ${r[key]?'checked':''}>${label}</label>`
-  const scope={work:'Work calendar',...Object.fromEntries(Object.entries(availabilityTypes).map(([id,[name]])=>['work.'+id,'Work · '+name])),all:'All calendars',source:'Choose calendars',local:'Dayline only',Personal:'Dayline · Personal',Work:'Dayline · Work',Health:'Dayline · Health'}
+  const scope={work:'Work calendar',...Object.fromEntries(Object.entries(availabilityTypes).map(([id,[name]])=>['work.'+id,'Work · '+name])),all:'All calendars',source:'Selected calendars',local:'Dayline only',Personal:'Dayline · Personal',Work:'Dayline · Work',Health:'Dayline · Health'}
   if(r.eventID)scope.event='This occurrence'
   const selected=calendarIDs(r)
-  const sources=[{id:'local',name:'Dayline'},...state.sources]
+  const sources=[...state.sources,{id:'local',name:'Dayline · All categories'},
+    ...['Personal','Work','Health'].map(name=>({id:'local:'+name,name:'Dayline · '+name}))]
   for(const id of selected)if(!sources.some(c=>c.id===id))sources.push({id,name:'Unavailable calendar · '+id.slice(0,6)})
   const active=state.automation.rules.some(x=>x.id===r.id)
   return `<form id="workflow-form">
@@ -605,8 +606,10 @@ export function workflowForm(r,state){
     <div class="pair">${select('trigger','When',signals)}${select('action','Action',r.action==='shortcut'?{...effects,shortcut:'Apple Shortcut · iPhone'}:effects)}</div>
     <div data-part="event">${select('scope','Calendar',scope)}
       <small data-part="work">${esc(state.sources.find(c=>c.id===state.automation.work)?.name||'Waiting for work calendar setup in Connections.')}</small>
-      <fieldset data-part="source" class="workflow-sources"><legend>Match any selected calendar</legend>
+      <button type="button" id="choose-calendars" class="secondary" data-part="chooseSources">+ Choose multiple calendars</button>
+      <fieldset data-part="source" class="workflow-sources"><legend id="calendar-count">Select one or more calendars</legend>
         ${sources.map(c=>`<label class="choice"><input type="checkbox" name="sourceID" value="${esc(c.id)}" ${selected.includes(c.id)?'checked':''}>${esc(c.provider?sourceLabel(c):c.name)}</label>`).join('')}
+        ${state.sources.length?'':'<small>Use Connections to add your external calendars.</small>'}
       </fieldset>
       ${check('allDay','Include all-day events')}</div>
     <div data-part="task">${select('priority','Priority',{Any:'Any',High:'High',Medium:'Medium',Low:'Low'})}</div>

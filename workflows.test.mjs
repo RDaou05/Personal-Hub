@@ -70,6 +70,11 @@ test('Template catalog and event rule forms are escaped and contain no imported 
     assert.doesNotMatch(html,/Sensitive review|<test>|undefined|NaN/)
   }
   for(const rule of recipes)assert.doesNotMatch(workflowForm(rule,state),/<test>|Sensitive review|undefined|NaN/)
+  assert.match(workflowForm(base,state),/Choose multiple calendars/)
+  const local={...meeting,source:null,category:'Health'}
+  const selected={...base,scope:'source',sourceIDs:['local:Health','work-id']}
+  assert.equal(make([selected],[local]).length,1)
+  assert.equal(make([selected],[{...local,category:'Personal'}]).length,0)
   assert.match(eventRules(meeting,state),/Meeting heads-up/)
 })
 

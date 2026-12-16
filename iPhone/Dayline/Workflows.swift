@@ -282,7 +282,11 @@ struct RoutineEditor:View {
         return copy
     }
     private var calendarChoices:[CalendarChoice] {
-        var options=[CalendarChoice(id:"local",name:"Dayline",provider:"Local")]+store.sources
+        var options=store.sources
+        options.append(CalendarChoice(id:"local",name:"Dayline · All categories",provider:"Local"))
+        for category in ["Personal","Work","Health"] {
+            options.append(CalendarChoice(id:"local:"+category,name:"Dayline · "+category,provider:"Local"))
+        }
         for id in rule.calendarIDs where !options.contains(where:{$0.id==id}) {
             options.append(CalendarChoice(id:id,name:"Unavailable calendar",provider:String(id.prefix(6))))
         }
@@ -294,19 +298,35 @@ struct RoutineEditor:View {
             Text("Work calendar").tag("work")
             ForEach(WorkStatus.allCases,id:\.self) { status in Text("Work · "+status.label).tag(status.scope) }
             Text("All calendars").tag("all")
-            Text("Choose calendars").tag("source")
+            Text("Selected calendars").tag("source")
             Text("Dayline only").tag("local")
             ForEach(["Personal","Work","Health"],id:\.self) { Text("Dayline · "+$0) }
         }
         if rule.scope == "work" || rule.workStatus != nil { Text(store.work?.label ?? "Waiting for work calendar setup.").foregroundStyle(.secondary) }
-        if rule.scope == "source" {
+        if rule.scope != "source" {
+            Button("Choose multiple calendars",systemImage:"calendar.badge.plus") {
+                if rule.calendarIDs.isEmpty {
+                    if rule.scope=="work" || rule.workStatus != nil {rule.sourceIDs=[store.work?.id].compactMap{$0}}
+                    else if rule.scope=="local" {rule.sourceIDs=["local"]}
+                    else if ["Personal","Work","Health"].contains(rule.scope) {rule.sourceIDs=["local:"+rule.scope]}
+                }
+                rule.scope="source"
+            }
+            if rule.workStatus != nil || rule.scope=="event" {
+                Text("Switching to multiple calendars replaces this filter.").font(.footnote).foregroundStyle(.secondary)
+            }
+        } else {
+            if !rule.calendarIDs.isEmpty {
+                Text("\(rule.calendarIDs.count) selected · Match any calendar below").font(.footnote).foregroundStyle(.secondary)
+            }
             ForEach(calendarChoices) { source in
-                Toggle(source.id=="local" ? "Dayline":source.label,isOn:Binding(get:{
+                Toggle(source.provider=="Local" ? source.name:source.label,isOn:Binding(get:{
                     rule.calendarIDs.contains(source.id)
                 },set:{ on in
                     rule.sourceIDs=on ? rule.calendarIDs+[source.id]:rule.calendarIDs.filter{$0 != source.id}
                 }))
             }
+            if store.sources.isEmpty {Text("Add external calendars in Calendar sync & work calendar.").font(.footnote).foregroundStyle(.secondary)}
             if rule.calendarIDs.isEmpty {Text("Select one or more calendars.").font(.footnote).foregroundStyle(.secondary)}
         }
         Toggle("Include all-day events",isOn:$rule.allDay)

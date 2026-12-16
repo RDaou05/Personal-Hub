@@ -1184,7 +1184,7 @@ function editRule(rule){
     if(f.action.querySelector('[value=shortcut]'))f.action.querySelector('[value=shortcut]').disabled=!manual
     if(!manual&&['link','shortcut'].includes(f.action.value)){f.action.value='notify';f.body.value=''}
     const action=f.action.value,task=['task','complete'].includes(trigger),timer=action==='timer'
-    const flags={tone:action==='alarm',targets:action==='alarm',event:evt,source:evt&&f.scope.value==='source',work:evt&&(f.scope.value==='work'||workScope(f.scope.value)),task,match:evt||task,
+    const flags={tone:action==='alarm',targets:action==='alarm',event:evt,chooseSources:evt&&f.scope.value!=='source',source:evt&&f.scope.value==='source',work:evt&&(f.scope.value==='work'||workScope(f.scope.value)),task,match:evt||task,
       timed,time:trigger==='clock'||(evt&&f.allDay.checked),days:!manual,text:!timer,privacy:!timer&&(evt||task),
       minutes:timer,repeats:action==='alarm'&&(timed||trigger==='clock'),sound:action==='notify'}
     for(const el of form.querySelectorAll('[data-part]'))el.hidden=!flags[el.dataset.part]
@@ -1193,6 +1193,8 @@ function editRule(rule){
     if(action==='alarm')$('content-label').textContent='Alarm message · defaults to workflow name'
     $('clock-label').textContent=evt?'First day reference time for all-day events · intervals apply to this time':'Run time'
     const sourceIDs=flags.source?[...form.querySelectorAll('[name=sourceID]:checked')].map(el=>el.value):[]
+    $('calendar-count').textContent=sourceIDs.length?sourceIDs.length+' selected · Match any calendar below':'Select one or more calendars'
+    $('choose-calendars').textContent=workScope(f.scope.value)||f.scope.value==='event'?'Switch to multiple calendars (replaces this filter)':'+ Choose multiple calendars'
     const offsets=[]
     for(const row of form.querySelectorAll('.lead')){
       const amount=row.querySelector('[name=amount]'),unit=Number(row.querySelector('[name=unit]').value)
@@ -1214,6 +1216,16 @@ function editRule(rule){
   }
   form.addEventListener('click',e=>{
     const list=form.querySelector('.interval-list')
+    if(e.target.id==='choose-calendars'){
+      const scope=f.scope.value
+      const initial=scope==='work'||workScope(scope)?state.automation.work:scope==='local'?'local':'local:'+scope
+      const choices=[...form.querySelectorAll('[name=sourceID]')]
+      if(!choices.some(el=>el.checked))for(const el of choices)el.checked=el.value===initial
+      f.scope.value='source'
+      update()
+      choices[0]?.focus()
+      return
+    }
     if(e.target.id==='add-interval'){
       const next=update(),used=new Set([next.offset,...(next.extraOffsets||[])])
       let value=[-5,-10,-15,-30,-60,0,5].find(n=>!used.has(n))??-1

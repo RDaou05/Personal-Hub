@@ -126,7 +126,9 @@ struct Routine:Identifiable,Codable,Equatable {
             }
             switch scope {
             case "work": return work != nil && x.calendarID == work
-            case "source": return calendarIDs.contains(x.source == nil ? "local":(x.calendarID ?? ""))
+            case "source":
+                if x.source == nil {return calendarIDs.contains("local") || calendarIDs.contains("local:"+(x.category ?? ""))}
+                return calendarIDs.contains(x.calendarID ?? "")
             case "event": return eventID == (x.eventKey ?? x.id)
             case "local": return x.source == nil
             case "all": return true
