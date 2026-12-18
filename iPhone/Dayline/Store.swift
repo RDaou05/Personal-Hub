@@ -9,12 +9,15 @@ import CryptoKit
 final class Store: ObservableObject {
     @Published private(set) var device: DeviceState
     private var localEvents:[Item] = []
+    lazy var calendarDelivery=CalendarDelivery(store:self)
+    private(set) var rawCalendarEvents=[Item]()
     private var localSources:[CalendarChoice] = []
     var activeFeeds:[String:CalendarFeed] { device.feeds ?? [:] }
     private func projectCalendars(){
         let ids=Set(localSources.map(\.id))
         let extra=activeFeeds.values.filter { !ids.contains($0.id) }
-        events=(localEvents+extra.flatMap(\.items)).map { item in
+        rawCalendarEvents=localEvents+extra.flatMap(\.items)
+        events=rawCalendarEvents.map { item in
             var event=item
             if let status=WorkStatus.resolve(item,work:device.workCalendar) {
                 event.availability=status.rawValue
@@ -60,6 +63,7 @@ final class Store: ObservableObject {
     @Published var checking=false
     lazy var account=Account(store:self)
     func switchTo(_ next:Login?){
+        if let owner=login?.id,owner != next?.id {AlarmDismissal.forget(owner)}
         sync.stop()
         scheduling?.cancel()
         systemRuns=[]; systemPlaying=[]; activeAlarms=[:];alarmDisplay.hide()
@@ -70,6 +74,8 @@ final class Store: ObservableObject {
         }
         localEvents=[]; localSources=[]; events=[]; sources=[]; planned=[]; message=nil
         calendarStatus="Off"; notificationStatus="Off"; eventStore=nil
+        rawCalendarEvents=[]
+        calendarDelivery.reset()
         login=next
         syncStatus=next==nil ? "Signed out":"Connecting…"
         guard let next else {
@@ -167,7 +173,13 @@ final class Store: ObservableObject {
         }
         let tone=id.hasPrefix("i.") ? data.list(.alarm).first{ id.hasPrefix("i."+$0.id+".") }?.tone : routines.first{ id.hasPrefix("r."+$0.id+".") }?.tone
         alarmDisplay.present(id,title:title,tone:tone,play:!systemPlaying.contains(id)){ [weak self] in
-            self?.change { $0.signal(id,stop:true) }
+            guard let owner=self?.login?.id else{return}
+            Task {
+                let app=UIApplication.shared
+                let background=app.beginBackgroundTask(withName:"Dismiss alarm",expirationHandler:nil)
+                defer {if background != .invalid {app.endBackgroundTask(background)}}
+                await AlarmDismissal.dismiss(id,owner:owner)
+            }
         }
     }
     private func trigger(_ alarm:AlarmOccurrence,in state:inout DeviceState){
@@ -439,10 +451,12 @@ final class Store: ObservableObject {
         // iOS handles queued notifications while suspended. Do not replay them.
         planned = []
         refreshCalendars()
+        calendarDelivery.resume()
         tick(.now)
         scheduleNotifications()
     }
     func scheduleNotifications() {
+        calendarDelivery.check()
         presentAlarms()
         planned = RoutinePlan.make(routines,items:data.items+events,work:device.workCalendar,timer:timer,now:.now,pending:planned)
         scheduling?.cancel()
@@ -476,7 +490,7 @@ final class Store: ObservableObject {
             let pending = await center.pendingNotificationRequests()
             guard !Task.isCancelled else { return }
             let ids = Set(wanted.map(\.identifier))
-            center.removePendingNotificationRequests(withIdentifiers:pending.map(\.identifier).filter { !ids.contains($0) })
+            center.removePendingNotificationRequests(withIdentifiers:pending.map(\.identifier).filter { !$0.hasPrefix("calendar-") && !ids.contains($0) })
             do {
                 for request in wanted {
                     guard !Task.isCancelled else { return }

@@ -44,6 +44,7 @@
   A1000000000000000000000E = {isa = XCBuildConfiguration; name = Debug; buildSettings = {
     ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
     CODE_SIGN_STYLE = Automatic;
+    CODE_SIGN_ENTITLEMENTS = Dayline.entitlements;
     CURRENT_PROJECT_VERSION = 12;
     INFOPLIST_FILE = DaylineInfo.plist;
     GENERATE_INFOPLIST_FILE = YES;
@@ -63,6 +64,7 @@
   A1000000000000000000000F = {isa = XCBuildConfiguration; name = Release; buildSettings = {
     ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
     CODE_SIGN_STYLE = Automatic;
+    CODE_SIGN_ENTITLEMENTS = Dayline.entitlements;
     CURRENT_PROJECT_VERSION = 12;
     INFOPLIST_FILE = DaylineInfo.plist;
     GENERATE_INFOPLIST_FILE = YES;

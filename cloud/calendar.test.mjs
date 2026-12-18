@@ -54,3 +54,36 @@ test('Status metadata and palette round trip with older clients isolated',()=>{
   assert.equal(snapshot(updated,0,true,3).values.workColors,undefined)
   assert.throws(()=>apply({workColors:'{"busy":"url(unsafe)"}'}))
 })
+
+import * as alerts from '../public/calendar-alerts.mjs'
+import {pushChanges} from './push.cjs'
+test('calendar alerts opt in by account, source and kind, never on first import or disconnect',()=>{
+  const values={[id]:['changed','removed','added']}
+  const enabled=merge(first,{revision:1,schema:5,changes:{calendarAlerts:JSON.stringify(values)}})
+  assert.deepEqual(unpack(blank,snapshot(enabled,0,true,5).values).calendarAlerts,values)
+  assert.throws(()=>merge(enabled,{revision:2,changes:{calendarAlerts:'{"dayline":["secret"]}'}}))
+  const send=(a,b)=>pushChanges(a,b,alerts,new Date('2026-12-10'))
+  const updated=merge(enabled,input({...feed,events:feed.events.map(x=>({...x,title:'Rescheduled'}))},2))
+  assert.deepEqual(send(enabled,updated),[{kind:'changed',title:'Rescheduled'}])
+  const empty=merge(updated,input({...feed,events:[]},3))
+  assert.equal(send(updated,empty)[0].kind,'removed')
+  assert.equal(send(empty,updated)[0].kind,'added')
+  assert.deepEqual(send(enabled,merge(enabled,input(null,2))),[])
+  assert.deepEqual(send(first,enabled),[])
+  assert.deepEqual(send({...enabled,records:{calendarAlerts:enabled.records.calendarAlerts}},enabled),[])
+  assert.doesNotMatch(JSON.stringify(alerts.calendarMessage(send(enabled,updated),'Outlook',false)),/Rescheduled|Outlook/)
+})
+test('multi-day rows count once, availability is tracked, silent first read and disabled kinds',()=>{
+  const event={...row,kind:'Event'}
+  const read=rows=>alerts.calendarSnapshot(rows,'local',new Date('2026-12-10'))
+  const old=read([event,{...event,date:'2026-12-17'}]),next=read([{...event,availability:'free'}])
+  assert.deepEqual(alerts.calendarChanges(null,old,['added']),[])
+  assert.equal(alerts.calendarChanges(old,next,['changed']).length,1)
+  assert.deepEqual(alerts.calendarChanges(old,next,['removed']),[])
+  assert.equal(alerts.calendarChanges(old,read([]),['removed']).length,1)
+})
+test('Dayline events are independent of reminders and tasks',()=>{
+  const before={records:{calendarAlerts:{value:{dayline:['added']}}}}
+  const after={records:{...before.records,'i:test':{value:{kind:'Event',id:'test',title:'Visit'}},'i:task':{value:{kind:'Reminder',id:'task',title:'Ignore'}}}}
+  assert.deepEqual(pushChanges(before,after,alerts),[{kind:'added',title:'Visit'}])
+})

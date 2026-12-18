@@ -87,7 +87,7 @@ extension Store {
                 let id=alarmID(run,owner:owner)
                 let tone=Ringtone.lookup(run.tone)
                 // Re-register pre-upgrade alarms with the explicit dismissal action.
-                let signature=digest("alarm-audio-v2|"+run.body+"|"+tone.id)
+                let signature=digest("alarm-dismiss-v3|"+run.body+"|"+tone.id)
                 if !current.contains(id) || UserDefaults.standard.string(forKey:"body."+id.uuidString) != signature {
                     if current.contains(id) { try manager.cancel(id:id) }
                     let dismiss=AlarmButton(text:"Dismiss everywhere",textColor:.white,systemImageName:"checkmark.circle.fill")
@@ -99,7 +99,7 @@ extension Store {
                         alert=AlarmPresentation.Alert(title:"\(run.body)",stopButton:stop,secondaryButton:dismiss,secondaryButtonBehavior:.custom)
                     }
                     let attributes=AlarmAttributes<WorkAlarmMetadata>(presentation:AlarmPresentation(alert:alert),tintColor:.lime)
-                    _=try await manager.schedule(id:id,configuration:.alarm(schedule:.fixed(run.date),attributes:attributes,stopIntent:nil,secondaryIntent:DismissDaylineEverywhere(owner,run.key,id.uuidString),sound:tone.url==nil ? .default:.named(tone.id+".wav")))
+                    _=try await manager.schedule(id:id,configuration:.alarm(schedule:.fixed(run.date),attributes:attributes,stopIntent:DismissDaylineEverywhere(owner,run.key,id.uuidString),secondaryIntent:DismissDaylineEverywhere(owner,run.key,id.uuidString),sound:tone.url==nil ? .default:.named(tone.id+".wav")))
                     index.insert(id.uuidString)
                     UserDefaults.standard.set(run.key,forKey:"alarm."+id.uuidString)
                     UserDefaults.standard.set(signature,forKey:"body."+id.uuidString)
@@ -138,21 +138,7 @@ struct DismissDaylineEverywhere:LiveActivityIntent {
         if let id=UUID(uuidString:alarmID),UserDefaults.standard.string(forKey:"alarm."+id.uuidString)==occurrence {
             try? AlarmManager.shared.stop(id:id)
         }
-        let store=Store.shared
-        // A locked phone may not have access to its signed-in session yet.
-        var pending=UserDefaults.standard.dictionary(forKey:"explicitDismissals."+owner) as? [String:Double] ?? [:]
-        pending[occurrence]=Date.now.milliseconds.rounded()
-        UserDefaults.standard.set(pending,forKey:"explicitDismissals."+owner)
-        if store.checking {
-            for _ in 0..<20 where store.checking { try? await Task.sleep(for:.milliseconds(100)) }
-        }
-        if store.login?.id==owner && !store.locked {
-            store.consumeDismissals()
-            if store.device.cloudActive==true {
-                await store.sync.refresh()
-                if UIApplication.shared.applicationState == .background { store.sync.stop() }
-            }
-        }
+        await AlarmDismissal.dismiss(occurrence,owner:owner)
         return .result()
     }
 }
@@ -166,7 +152,7 @@ struct AlarmAccess:View {
                 else { store.change { $0.workRinging=false } }
             }))
             if store.device.workRinging==true {
-                Text("Tap Dismiss everywhere on the system alarm to stop all devices. Swiping away or using Stop affects only this iPhone.").font(.footnote).foregroundStyle(.secondary)
+                Text("Stop and Dismiss everywhere stop this alarm on connected devices. Swiping Home leaves it ringing.").font(.footnote).foregroundStyle(.secondary)
             }
             Text(store.device.workRinging==true ? store.workAlarmStatus:"Enable for system alarms while locked or outside Dayline. Otherwise alarms ring only with Dayline open.")
                 .font(.footnote).foregroundStyle(.secondary)
@@ -284,7 +270,7 @@ struct RingScreen:View {
                 Label(track.name,systemImage:"alarm").font(.subheadline.weight(.medium)).foregroundStyle(cream)
                 ScrollView {Text(title).font(.system(.largeTitle,design:.rounded,weight:.medium)).multilineTextAlignment(.center).frame(maxWidth:.infinity)}.scrollBounceBehavior(.basedOnSize)
                 Button(action:dismiss){
-                    Label("Dismiss",systemImage:"checkmark").font(.title3.bold()).frame(maxWidth:360).frame(height:66)
+                    Label("Dismiss everywhere",systemImage:"checkmark").font(.title3.bold()).frame(maxWidth:360).frame(height:66)
                         .foregroundStyle(color(0x19141d)).background(cream,in:Capsule())
                 }
             }.padding(.horizontal,26).padding(.bottom,max(28,h*0.064)).frame(height:h*0.34).frame(maxHeight:.infinity,alignment:.bottom)

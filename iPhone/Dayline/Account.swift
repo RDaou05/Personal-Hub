@@ -146,6 +146,7 @@ private func randomString()->String { url64(SymmetricKey(size:.bits256).withUnsa
     }
     func signOut(){
         let old=store.login
+        if store.device.calendarBanners==true {store.calendarDelivery.stop(access:access)}
         access=""
         expiry = .distantPast
         Keyring.forget()

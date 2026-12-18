@@ -91,6 +91,12 @@ async function start(){
     if(!trusted(event)||typeof ticket!=='string'||!/^[-_a-zA-Z0-9]{43}$/.test(ticket))throw Error('Invalid sign-in')
     return shell.openExternal(base+'/auth/launch?ticket='+ticket)
   })
+  ipcMain.on('dayline:calendar-alert',(event,title,body)=>{
+    if(!trusted(event)||!Notification.isSupported()||typeof title!=='string'||typeof body!=='string')return
+    const note=new Notification({title:'Dayline · '+title.slice(0,120),body:body.slice(0,500)})
+    note.on('click',show)
+    note.show()
+  })
   ipcMain.on('dayline:remind',(event,body)=>{
     if(!trusted(event)||typeof body!=='string'||!Notification.isSupported())return
     const note=new Notification({title:'Dayline · Reminder',body:body.slice(0,500),silent:true})

@@ -14,6 +14,7 @@ struct WorkCalendar: View {
                     .foregroundStyle(.secondary)
             }.font(.subheadline)
             Section {
+                NavigationLink("Calendar notifications"){CalendarNotificationSettings(delivery:store.calendarDelivery)}
                 NavigationLink("Colors & alarms") { WorkPreferences() }
                 LabeledContent("Calendar access",value:store.calendarStatus)
                 if !store.sources.isEmpty {

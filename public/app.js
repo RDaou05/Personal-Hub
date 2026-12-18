@@ -1,3 +1,4 @@
+import {calendarSnapshot,calendarChanges,calendarMessage} from './calendar-alerts.mjs'
 import {tonePicker,play,stage,stopPreview,silence} from './chimes.mjs'
 import {panelData,capture,shortcut,shortcutLabel} from './glance.mjs'
 import {connectCloud,account,scoped,calendarFeed,calendarView} from './cloud.mjs'
@@ -26,6 +27,7 @@ const localAlarm=JSON.parse(disk.alarmState||'{}')
 const deviceLabel=window.daylineNative?({darwin:'Mac',win32:'Windows'}[window.daylineNative.platform]||'Desktop'):'Browser'
 const state={
   devices:{...localAlarm.devices,[publisher]:deviceLabel},stops:localAlarm.stops||{},fires:localAlarm.fires||{},
+  calendarAlerts:settings.calendarAlerts,calendarBanners:disk.calendarBanners==='on',calendarDetails:disk.calendarDetails==='on',
   workColors:settings.workColors,publisher,feeds:JSON.parse(disk.daylineFeeds||'{}'),
   shortcut:disk.overlayKey,
   items:saved?.items??[],name:saved?.name??'Dayline',
@@ -38,10 +40,45 @@ const state={
   hidden:settings.hidden??[],motion:settings.motion??true,compact:settings.compact??false,
   timer:JSON.parse(disk.daylineSyncedFocus||temp.daylineFocus||'null')??changeTimer({},'reset',25)
 }
+function checkCalendars(){
+  if(!state.calendarBanners||leaving)return
+  const prefs=state.calendarAlerts||{}
+  const previous=JSON.parse(disk.calendarSnapshots||'{}')
+  const saved={}
+  const notices=[]
+  for(const [id,kinds] of Object.entries(prefs)){
+    if(!kinds.length)continue
+    const local=id==='dayline'
+    const source=local?{name:'Dayline'}:state.sources.find(s=>s.id===id)
+    if(!source)continue
+    const rows=local?state.items:state.remote.filter(x=>x.calendarID===id)
+    const origin=local?'dayline':localSources.some(s=>s.id===id)?'local':state.feeds[id]?.publisher
+    const next=calendarSnapshot(rows,origin)
+    saved[id]=next
+    const changes=calendarChanges(previous[id],next,kinds)
+    if(changes.length)notices.push(calendarMessage(changes,source.name,state.calendarDetails))
+  }
+  try{disk.calendarSnapshots=JSON.stringify(saved)}catch{toast('Calendar alerts need more local storage.');return}
+  for(const {title,body} of notices){
+    if(window.daylineNative?.calendarAlert)window.daylineNative.calendarAlert(title,body)
+    else if(window.Notification?.permission==='granted')new Notification('Dayline · '+title,{body})
+  }
+}
+async function calendarBanners(){
+  const next=!state.calendarBanners
+  if(next&&!window.daylineNative?.calendarAlert){
+    if(!window.Notification||await Notification.requestPermission()!=='granted')return toast('Allow notifications in your browser settings.')
+  }
+  disk.calendarBanners=next?'on':'off'
+  disk.calendarSnapshots='{}'
+  state.calendarBanners=next
+  checkCalendars()
+  render()
+}
 function projectCalendars(){
   Object.assign(state,calendarView(localSources,localEvents,state.feeds))
+  checkCalendars()
 }
-projectCalendars()
 function saveFeeds(feeds){
   const encoded=JSON.stringify(feeds)
   if(new TextEncoder().encode(encoded).length>1600000){
@@ -73,6 +110,7 @@ let toastTimeout, audio, sounding, refresh, version=0, lastHour=new Date().getHo
 
 let cloud
 let overlayDelay,leaving=false
+projectCalendars()
 async function postOverlay(data){
   try{
     const r=await fetch('/overlay',{method:'POST',keepalive:!data,headers:panelHeaders,body:JSON.stringify(data)})
@@ -164,7 +202,7 @@ function cloudStatus(value){
 }
 function savePreferences(){
   const {motion,hidden,compact,savedNoteMode:noteMode,workOnly,calendarMode,taskOrder}=state
-  disk.daylinePreferences=JSON.stringify({motion,hidden,compact,noteMode,workOnly,calendarMode,taskOrder,workColors:state.workColors})
+  disk.daylinePreferences=JSON.stringify({motion,hidden,compact,noteMode,workOnly,calendarMode,taskOrder,calendarAlerts:state.calendarAlerts,workColors:state.workColors})
 }
 function applyCloud(next){
   const {items,name,automation,timer}=next
@@ -191,6 +229,8 @@ function applyCloud(next){
   for(const x of list('Reminder')){
     if(!x.done&&x.alertAt&&Math.abs(Date.now()-x.alertAt)<1500&&items.some(y=>y.id===x.id&&!y.done&&!y.alertAt))remind(x.title,true)
   }
+  // A response already in flight must not undo a newer dismissal.
+  next.stops={...state.stops,...next.stops}
   Object.assign(state,next)
   keepSignals()
   reconcileAlarms()
@@ -207,7 +247,12 @@ function startCloud(){
   disk.daylineCloud='on'
   disk.daylineSyncedFocus=JSON.stringify(state.timer)
   cloudStatus('Connecting…')
-  cloud=connectCloud(state,applyCloud,cloudStatus,disk,session)
+  cloud=connectCloud(state,applyCloud,cloudStatus,disk,session,ids=>{
+    // Stop playback before waiting for another session refresh and full snapshot.
+    for(const id of ids)if(typeof id==='string'&&/^[ir]\./.test(id))state.stops[id]??=Date.now()
+    reconcileAlarms()
+    keepSignals()
+  })
 }
 async function authorize(action){
   try{
@@ -346,6 +391,7 @@ function writeWorkspace(items){
   try{
     disk.dayline=JSON.stringify({items,name:state.name})
     state.items=items
+    checkCalendars()
     cloud?.sync()
     return true
   }catch{
@@ -571,9 +617,14 @@ async function connect(auto=false){
         feeds[source.id]=feed
       }
       if(dirty)saveFeeds(feeds)
-      refresh=setTimeout(()=>connect(true),300000)
+      refresh=setTimeout(()=>connect(true),localSources.some(s=>state.calendarAlerts?.[s.id]?.length)?60000:300000)
     }
-  }catch{if(token===version)state.sync='Calendar unavailable. Check the local server and try again.'}
+  }catch{
+    if(token===version){
+      state.sync='Calendar unavailable. Retrying in one minute.'
+      refresh=setTimeout(()=>connect(true),60000)
+    }
+  }
   projectCalendars()
   if(['Connections','Calendar','Overview','Workflows'].includes(state.view))render()
   else replan()
@@ -1000,6 +1051,7 @@ document.addEventListener('click',e=>{
       for(const pane of document.querySelectorAll('.planner .scroll'))pane.scrollTop=0
       break
     case 'shareCalendar':return shareCalendar(id)
+    case 'calendarBanners':return calendarBanners()
     case 'sync':disk.calendarStopped='no';return connect()
     case 'stop':version++;clearTimeout(refresh);disk.calendarStopped='yes';localEvents=[];localSources=[];projectCalendars();state.sync='Off';break
     default:if(!workflowAction(act,id,x))return
@@ -1041,7 +1093,7 @@ render(true)
 reconcileAlarms()
 setInterval(tick,1000)
 if(state.cloudEnabled)startCloud()
-if(disk.calendarStopped!=='yes'&&Object.values(state.feeds).some(feed=>feed.publisher===publisher))connect(true)
+if(disk.calendarStopped!=='yes'&&(disk.calendarStopped==='no'||Object.values(state.feeds).some(feed=>feed.publisher===publisher)))connect(true)
 if(returned==='failed')toast('Sign-in was cancelled or expired. Please try again.')
 modal.addEventListener('close',stopPreview)
 modal.addEventListener('change',e=>{if(['tone','intensity','action'].includes(e.target.name))stopPreview()})
@@ -1114,6 +1166,26 @@ function storeAutomation(next){
   catch{toast('Could not save workflow settings.');return false}
 }
 document.addEventListener('change',e=>{
+  if(e.target.id==='calendar-details'){
+    state.calendarDetails=e.target.checked
+    disk.calendarDetails=e.target.checked?'on':'off'
+    return
+  }
+  const source=e.target.dataset.calendarAlerts
+  if(source){
+    const prefs={...state.calendarAlerts}
+    const selected=[...document.querySelectorAll('[data-calendar-alerts]:checked')].filter(el=>el.dataset.calendarAlerts===source).map(el=>el.value)
+    if(selected.length)prefs[source]=selected
+    else delete prefs[source]
+    state.calendarAlerts=prefs
+    if(localSources.some(s=>s.id===source)){
+      clearTimeout(refresh)
+      refresh=setTimeout(()=>connect(true),60000)
+    }
+    checkCalendars()
+    preferences()
+    return
+  }
   const type=e.target.dataset.workColor
   if(type&&Object.hasOwn(availabilityTypes,type)){
     state.workColors={...state.workColors,[type]:e.target.value}

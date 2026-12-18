@@ -245,4 +245,13 @@ block.availability="busy"
 check(plan([combined],[block]).isEmpty,"work status is scoped to work calendar")
 let syncedIntervals=try SyncRecords.decode(SyncRecords.encode(routed),into:routed)
 check(syncedIntervals.routines==[multi],"sync preserves calendar list, zero days, intervals and sound volume")
+let priorEvents=CalendarSnapshot([shared,shared],now:now)
+let emptyEvents=CalendarSnapshot([],now:now)
+check(priorEvents.changes(from:emptyEvents)==["added"],"one alert for repeated calendar rows")
+check(emptyEvents.changes(from:priorEvents)==["removed"],"one alert when event disappears")
+check(CalendarSnapshot([workBlock],now:now).changes(from:priorEvents)==["changed"],"availability or title change detected")
+routed.calendarAlerts=["dayline":["changed","added"]]
+routed.calendarBanners=true
+let prefsCopy=try SyncRecords.decode(SyncRecords.encode(routed),into:DeviceState(workspace:Workspace()))
+check(prefsCopy.calendarAlerts==routed.calendarAlerts && prefsCopy.calendarBanners==nil,"sync filters but keep system opt-in on this device")
 print("\(count) phone model checks passed")

@@ -1,6 +1,6 @@
 const {createHash}=require('node:crypto')
 const {isDeepStrictEqual}=require('node:util')
-const defaults={workColors:{},name:'Dayline',shortcut:'Mod+Shift+1',taskOrder:'Due date',noteMode:'Editor',motion:true,hidden:[],compact:false,work:'',workOnly:false,calendarMode:'Month',timer:{minutes:25,left:1500,end:0}}
+const defaults={calendarAlerts:{},workColors:{},name:'Dayline',shortcut:'Mod+Shift+1',taskOrder:'Due date',noteMode:'Editor',motion:true,hidden:[],compact:false,work:'',workOnly:false,calendarMode:'Month',timer:{minutes:25,left:1500,end:0}}
 const check=ok=>{if(!ok)throw new RangeError('Invalid record')}
 function calendarFeed(id,feed){
   const hash=/^[0-9a-f]{64}$/
@@ -32,6 +32,8 @@ function validate(key,value){
   if(key.startsWith("c:"))return calendarFeed(id,value)
   if(Object.hasOwn(defaults,key)){
     check(value!=null && typeof value===typeof defaults[key])
+    if(key==='calendarAlerts')check(!Array.isArray(value)&&Object.keys(value).length<=200&&Object.entries(value).every(([id,kinds])=>
+      /^(dayline|[a-f0-9]{64})$/.test(id)&&Array.isArray(kinds)&&kinds.length<=3&&kinds.every(k=>['added','changed','removed'].includes(k))))
     if(key==='workColors')check(!Array.isArray(value)&&Object.entries(value).every(([status,color])=>
       ['busy','free','tentative','away','elsewhere','unknown'].includes(status)&&typeof color==='string'&&/^#[a-fA-F0-9]{6}$/.test(color)))
     if(key==='timer')check(Number.isInteger(value.minutes)&&value.minutes>0&&value.minutes<=180&&Number.isInteger(value.left)&&value.left>=0&&Number.isSafeInteger(value.end))
@@ -68,6 +70,7 @@ function merge(prior,input){
   let dirty=false
   const put=(key,value)=>{
     records[key]={version,value}
+    if(key.startsWith('c:'))records[key].observed=Date.now()
     dirty=true
   }
   for(const [key,raw] of Object.entries(changes)){

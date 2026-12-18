@@ -103,6 +103,7 @@ struct SettingsScreen:View {
                 Text("Read-only display of iCloud, Google and other calendars set up on this iPhone. Choose calendars to sync in Calendar sync & work calendar. Other calendars stay local.")
             }
             Section {
+                NavigationLink("Calendar notifications"){CalendarNotificationSettings(delivery:store.calendarDelivery)}
                 LabeledContent("Notifications",value:store.notificationStatus)
                 if store.device.alerts { Button("Stop notifications") { store.disableAlerts() } }
                 else { Button("Enable notifications") { Task { await store.enableAlerts() } } }

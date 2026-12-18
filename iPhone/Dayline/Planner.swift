@@ -149,6 +149,9 @@ struct Planner:View {
                     }
                     VStack(spacing:10) { Agenda(workID:workID) }
                 }
+                NavigationLink { CalendarNotificationSettings(delivery:store.calendarDelivery) } label: {
+                    Label("Calendar notifications",systemImage:"bell.badge").font(.footnote.weight(.medium)).frame(maxWidth:.infinity,minHeight:44)
+                }
                 NavigationLink { WorkCalendar() } label: {
                     Label(store.device.calendars ? "Calendars · "+store.calendarStatus : "Teams & work calendar",systemImage:"link")
                         .font(.footnote.weight(.medium)).frame(maxWidth:.infinity,minHeight:44)

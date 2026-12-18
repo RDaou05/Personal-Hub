@@ -172,7 +172,7 @@ function calendar({day,today,events,reminders,calendarMode='Month',sync,automati
           ${due.length?`<div class="group-title"><h2>Reminders <span>${due.length}</span></h2>${openView('Reminders')}</div>
             ${due.map(x=>button('edit:'+x.id,x.title,icon('Circle',15)+'<strong>'+esc(x.title)+'</strong><time>'+(x.time?time(x.time):'')+'</time>','due-entry')).join('')}`:''}
         </div>
-        ${button('go:Connections','Connections',icon('Connections',17)+'<span class="fill">Connections</span>'+(sync==='Off'?'':`<small>${esc(sync)}</small>`)+icon('Right',15),'bridge-link')}
+        ${button('go:Connections','Connections',icon('Connections',17)+'<span class="fill">Calendar notifications &amp; sync</span>'+(sync==='Off'?'':`<small>${esc(sync)}</small>`)+icon('Right',15),'bridge-link')}
       </aside>
     </div>`
 }
@@ -454,17 +454,30 @@ function sourceOptions(sources,current){
   return '<option value="">Choose calendar</option>'+sources.map(c=>
     `<option value="${esc(c.id)}" ${current===c.id?'selected':''}>${esc(sourceLabel(c))}</option>`).join('')
 }
-function connections({sync,remote,sources=[],automation={},feeds={},publisher,cloudEnabled,workColors}){
+function connections({calendarAlerts={},calendarBanners,calendarDetails,sync,remote,sources=[],automation={},feeds={},publisher,cloudEnabled,workColors}){
   const selected=sources.find(c=>c.id===automation.work)
   const count=new Set(remote.filter(x=>x.calendarID===automation.work).map(x=>x.eventKey)).size
   return `<div class="connections-grid">
     <section>
-      ${header('Calendar','Calendars on this Mac')}
+      ${header('Calendar','Calendar notifications')}
+      <div class="preference"><span>On this device<br><small>${calendarBanners?'Enabled · Allow banners in system settings':'Off'}</small></span>
+        ${button('calendarBanners','Calendar notifications',calendarBanners?'Turn off':'Enable notifications','secondary mini')}</div>
+      <p>Choose which changes to hear about. Selections sync across your account. Allow notifications separately on each device.</p>
+      <div class="calendar-alerts">
+        <div aria-hidden="true"><span>Calendar</span><span>Added</span><span>Changed</span><span>Removed</span></div>
+        ${[{id:'dayline',name:'Dayline'},...sources].map(c=>`<div><span>${esc(c.name)}${c.provider?'<br><small>'+esc(c.provider)+'</small>':''}</span>
+          ${['added','changed','removed'].map(k=>`<label><input type="checkbox" aria-label="${esc(c.name)} · Event ${k}" data-calendar-alerts="${esc(c.id)}" value="${k}" ${calendarAlerts[c.id]?.includes(k)?'checked':''}></label>`).join('')}</div>`).join('')}
+      </div>
+      <label class="choice"><input type="checkbox" id="calendar-details" ${calendarDetails?'checked':''}>Show calendar and event titles on this device</label>
+      <p>Existing events are silent. Keep Dayline running in the background for system notifications.</p>
+      ${header('Calendar',globalThis.daylineNative?.platform==='win32'?'Synced calendars':'Calendars on this Mac')}
+      ${globalThis.daylineNative?.platform==='win32'?'<p>Changes arrive through account sync when your Mac or iPhone refreshes a shared calendar.</p>':`
       ${pill(sync)}<p>Read events from accounts already set up in macOS Calendar, including Apple, Google and shared calendars. This includes hidden calendars, from two months ago through the next year.</p>
-      <p>Dayline checks for changes every five minutes while the tab is open. Only calendars you select below sync to your account. Dayline never writes to your calendars.</p>
+      <p>Dayline checks every minute for watched calendars and every five minutes otherwise while running. Only calendars you select below sync to your account. Dayline never writes to your calendars.</p>
       <details><summary>How to enable the bridge</summary><p>Run <code>node server.mjs --calendar</code> locally. Select Read calendars and allow access in the macOS prompt. EventKit requires full calendar permission to read events.</p></details>
       <div class="flex">${button('sync','Read calendars',icon('Connections',17)+'Read calendars','primary')}
       ${sync!=='Off'?button('stop','Stop local reads','Stop local reads','secondary'):''}</div>
+      `}
       <h3>Calendar sync</h3>
       <p>Choose which calendars to copy to your Dayline account. Your devices receive calendar names, providers, event titles and times. Share only calendars you’re allowed to copy.</p>
       ${!cloudEnabled?'<p>Resume account sync in Settings first.</p>':''}

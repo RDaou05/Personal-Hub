@@ -18,6 +18,7 @@ export function records(state){
     result['r:'+rule.id]=canonical({allDay:false,includeTitle:false,...rule})
   }
   for(const key of ['hidden','motion','compact','name','timer','calendarMode','workOnly'])result[key]=canonical(state[key])
+  if(state.calendarAlerts)result.calendarAlerts=canonical(state.calendarAlerts)
   if(state.workColors)result.workColors=canonical(state.workColors)
   if(state.shortcut)result.shortcut=canonical(state.shortcut)
   if(state.taskOrder)result.taskOrder=canonical(state.taskOrder)
@@ -82,7 +83,7 @@ export function scoped(storage,prefix){
     set:(_,k,v)=>{storage.setItem(prefix+k,v);return true}
   })
 }
-export function connectCloud(state,apply,report,storage,session){
+export function connectCloud(state,apply,report,storage,session,onStops){
   let full=true
   let stopped=false,config,ws,live=false,busy=false,again=false,backoff=1000,retry,reopen,heartbeat
   const suffix='.execute-api.us-east-1.amazonaws.com/live'
@@ -95,6 +96,7 @@ export function connectCloud(state,apply,report,storage,session){
       if(stopped)return
       clearTimeout(timeout)
       const data=JSON.parse(e.data)
+      if(Array.isArray(data.stops))onStops?.(data.stops)
       if(data.ready){
         live=true
         clearInterval(heartbeat)
@@ -134,7 +136,7 @@ export function connectCloud(state,apply,report,storage,session){
       if(Object.keys(changes).length)report('Sending changes…')
       const res=await fetch('https://'+config.api+suffix+'/sync',{method:'POST',redirect:'error',
         headers:{'content-type':'application/json',authorization:'Bearer '+config.user.token},
-        body:JSON.stringify({revision,changes,full:force,schema:5}),signal:AbortSignal.timeout(25000)})
+        body:JSON.stringify({revision,changes,full:force,schema:5,calendarNotifications:true}),signal:AbortSignal.timeout(25000)})
       if(!res.ok)throw Error(({413:'Sync limit reached',400:'Check local records',403:'Sign in again',409:'Check workspace version'})[res.status]||'Reconnecting')
       const reply=await res.json()
       if(stopped)return

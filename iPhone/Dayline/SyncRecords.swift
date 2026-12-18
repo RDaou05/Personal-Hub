@@ -32,6 +32,8 @@ struct CalendarFeed: Codable, Equatable {
 }
 
 struct DeviceState: Codable {
+    var calendarAlerts:[String:[String]]?
+    var calendarBanners:Bool?
     var feeds:[String:CalendarFeed]?
     var calendarPublisher:String?
     var workspace: Workspace
@@ -62,6 +64,7 @@ struct SyncCursor:Codable {
 
 struct SyncRequest:Encodable {
     let schema=5
+    let calendarNotifications=true
     var full=false
     let revision:Int
     let changes:[String:String]
@@ -122,6 +125,7 @@ enum SyncRecords {
         for (id,label) in state.devices ?? [:] { values["d:"+id]=try json(label) }
         for (id,at) in state.stops ?? [:] { values["s:"+id]=try json(at) }
         for (id,at) in state.fires ?? [:] { values["f:"+id]=try json(at) }
+        if let alerts=state.calendarAlerts { values["calendarAlerts"]=try json(alerts) }
         if let colors=state.workColors { values["workColors"]=try json(colors) }
         if let code=state.shortcut { values["shortcut"]=try json(code) }
         if let order=state.taskOrder { values["taskOrder"]=try json(order) }
@@ -161,6 +165,7 @@ enum SyncRecords {
             case "shortcut": next.shortcut=try read(String.self)
             case "taskOrder": next.taskOrder=try read(String.self)
             case "noteMode": next.noteMode=try read(String.self)
+            case "calendarAlerts": next.calendarAlerts=try read([String:[String]].self)
             case "workColors": next.workColors=try read([String:String].self)
             case "workOnly": next.workOnly=try read(Bool.self)
             case "calendarMode": next.calendarMode=try read(String.self)
@@ -205,6 +210,37 @@ enum SyncRecords {
         for k in Set(latest.keys).union(before.keys) where latest[k] != before[k] { merged[k]=latest[k] }
         var result=try decode(merged,into:current)
         result.cursor=cursor
+        return result
+    }
+}
+
+struct CalendarSnapshot {
+    private var rows=[String:Item]()
+    private let from,until:Double
+    init(_ events:[Item],now:Date = .now){
+        let day=Day.calendar.startOfDay(for:now)
+        from=Day.calendar.date(byAdding:.month,value:-2,to:day)!.milliseconds
+        until=Day.calendar.date(byAdding:.year,value:1,to:day)!.milliseconds
+        for x in events where x.sample != true && x.kind == .event {
+            let id=x.eventKey ?? x.id
+            if rows[id]==nil {rows[id]=x}
+        }
+    }
+    func changes(from old:CalendarSnapshot)->[String] {
+        var result=[String]()
+        for id in Set(rows.keys).union(old.rows.keys){
+            switch(old.rows[id],rows[id]){
+            case (nil,let x?):
+                if (x.starts ?? 0)<old.until {result.append("added")}
+            case (let x?,nil):
+                if (x.ends ?? .infinity)>from {result.append("removed")}
+            case (let a?,let b?):
+                let different=a.title != b.title || a.starts != b.starts || a.ends != b.ends || a.availability != b.availability
+                let local=a.eventKey==nil && (a.date != b.date || a.time != b.time || a.end != b.end || a.body != b.body || a.category != b.category)
+                if different || local || (a.time ?? "").isEmpty != (b.time ?? "").isEmpty {result.append("changed")}
+            default: break
+            }
+        }
         return result
     }
 }

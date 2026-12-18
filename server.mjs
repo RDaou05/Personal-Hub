@@ -15,7 +15,7 @@ const cloud=port===4173
 const account=cloud&&accounts(cloud)
 let glance
 const connections=cloud?"connect-src 'self' https://cognito-idp.us-east-1.amazonaws.com https://"+cloud.api+".execute-api.us-east-1.amazonaws.com wss://"+cloud.stream+".execute-api.us-east-1.amazonaws.com; ":""
-const assets={'/chimes.mjs':'chimes.mjs','/glance.mjs':'glance.mjs','/entry.mjs':'entry.mjs','/cloud.mjs':'cloud.mjs','/':'index.html','/style.css':'style.css','/app.js':'app.js','/model.mjs':'model.mjs','/ui.mjs':'ui.mjs','/focus.mjs':'focus.mjs','/views.mjs':'views.mjs','/icons.svg':'icons.svg'}
+const assets={'/calendar-alerts.mjs':'calendar-alerts.mjs','/chimes.mjs':'chimes.mjs','/glance.mjs':'glance.mjs','/entry.mjs':'entry.mjs','/cloud.mjs':'cloud.mjs','/':'index.html','/style.css':'style.css','/app.js':'app.js','/model.mjs':'model.mjs','/ui.mjs':'ui.mjs','/focus.mjs':'focus.mjs','/views.mjs':'views.mjs','/icons.svg':'icons.svg'}
 export const server=http.createServer(async(req,res)=>{
   const send=(status,type,body)=>{
     res.writeHead(status,{'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':connections+"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})

@@ -3,6 +3,7 @@ import Foundation
 @MainActor final class CloudLink {
     unowned let store:Store
     private var connected=false
+    private var registeredStops=Set<String>()
     private var authorizedUntil=Date.distantPast
     private var socketToken=""
     private var updates:Task<Void,Never>?
@@ -24,14 +25,18 @@ import Foundation
     init(store:Store){ self.store=store }
     func enable(){
         store.change { $0.cloudActive=true }
+        store.calendarDelivery.resume()
         start()
     }
     func pause(){
+        if let owner=store.login?.id {AlarmDismissal.forget(owner)}
+        if store.device.calendarBanners==true {store.calendarDelivery.stop()}
         stop()
         store.change { $0.cloudActive=false }
         store.syncStatus="Paused"
     }
     func stop(){
+        registeredStops=[]
         connected=false
         socketToken=""
         live=false
@@ -111,6 +116,17 @@ import Foundation
                     let next=try SyncRecords.receive(values,before:before,revision:result.revision,api:link.api,current:store.device)
                     try store.applySync(next)
                 }
+                let keys=Set(AlarmOccurrence.queue(store.device,runs:store.planned,now:.now).map(\.key))
+                registeredStops.formIntersection(keys)
+                let needed=keys.subtracting(registeredStops)
+                if !needed.isEmpty && store.login?.id==owner && !store.locked {
+                    let grants=AlarmDismissal.grants(needed,owner:owner)
+                    if !grants.isEmpty,await AlarmDismissal.register(grants,access:token) {
+                        try Task.checkCancellation()
+                        registeredStops.formUnion(grants.keys)
+                    }
+                }
+                try Task.checkCancellation()
                 store.syncStatus=live ? "Live":"Catching up"
                 delay=live ? 15:4
                 interval=1

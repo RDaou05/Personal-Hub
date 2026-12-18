@@ -13,6 +13,7 @@ final class ReminderPresentation:NSObject,UNUserNotificationCenterDelegate {
 
 @main
 struct DaylineApp: App {
+    @UIApplicationDelegateAdaptor(CalendarPushDelegate.self) private var pushDelegate
     init() { UNUserNotificationCenter.current().delegate=ReminderPresentation.shared; DaylineShortcuts.updateAppShortcutParameters() }
     @StateObject private var store = Store.shared
     @Environment(\.scenePhase) private var phase

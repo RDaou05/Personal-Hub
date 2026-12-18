@@ -863,6 +863,12 @@ main:has(.desk-bar) {
 
 /* Workflows and calendar sources */
 .connections-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--gap); align-items:start }
+.calendar-alerts {margin:16px 0}
+.calendar-alerts>div {display:grid;grid-template-columns:minmax(0,1fr) repeat(3,minmax(62px,18%));align-items:center;border-bottom:1px solid var(--line);padding:8px 0;overflow-wrap:anywhere}
+.calendar-alerts>div:first-child {font-size:12px;color:var(--muted)}
+.calendar-alerts>div:first-child span:not(:first-child) {text-align:center}
+.calendar-alerts label {display:grid;place-items:center;min-height:38px}
+.calendar-alerts input {accent-color:var(--accent);width:18px;height:18px;margin:0}
 .connections-grid .badge { margin-top:14px }
 .connections-grid .flex { flex-wrap:wrap; margin-top:24px }
 .connections-grid ol { padding-left:20px; line-height:1.55; color:#c5c7cd }
